@@ -1,36 +1,300 @@
 import { describe, expect, it } from "vitest";
 
-import { gradeMcqSingle } from "@/modules/runtime/grading";
+import type {
+  MatchingContent,
+  McqMultiContent,
+  McqSingleContent,
+  NumericContent,
+  OrderingContent,
+  ShortTextContent,
+  TrueFalseContent,
+} from "@/modules/questions/content-schemas";
+import { gradeAnswer } from "@/modules/runtime/grading";
 
-const question = {
-  options: [
-    { id: "opt-a", text: "Right answer" },
-    { id: "opt-b", text: "Wrong answer" },
-  ],
-  correctOptionId: "opt-a",
-  points: 25,
-};
+const POINTS = 20;
 
-describe("gradeMcqSingle", () => {
-  it("awards full points for the correct option", () => {
-    const result = gradeMcqSingle(question, "opt-a");
-    expect(result).toEqual({ valid: true, isCorrect: true, pointsAwarded: 25 });
-  });
+describe("gradeAnswer / MCQ_SINGLE", () => {
+  const content: McqSingleContent = {
+    kind: "MCQ_SINGLE",
+    options: [
+      { id: "a", text: "Right" },
+      { id: "b", text: "Wrong" },
+    ],
+    correctOptionId: "a",
+    shuffleOptions: true,
+  };
 
-  it("awards zero points for a wrong option", () => {
-    const result = gradeMcqSingle(question, "opt-b");
-    expect(result).toEqual({
+  it("full points for the correct option", () => {
+    const result = gradeAnswer(content, { selectedOptionId: "a" }, POINTS);
+    expect(result).toMatchObject({
       valid: true,
-      isCorrect: false,
-      pointsAwarded: 0,
+      isCorrect: true,
+      correctness: 1,
+      pointsAwarded: POINTS,
     });
   });
 
-  it("rejects an option id that is not part of the question", () => {
-    expect(gradeMcqSingle(question, "opt-zzz")).toEqual({ valid: false });
+  it("zero for a wrong option, reveal carries the correct id", () => {
+    const result = gradeAnswer(content, { selectedOptionId: "b" }, POINTS);
+    expect(result).toMatchObject({
+      valid: true,
+      isCorrect: false,
+      pointsAwarded: 0,
+      reveal: { kind: "MCQ_SINGLE", correctOptionId: "a" },
+    });
   });
 
-  it("rejects the empty string", () => {
-    expect(gradeMcqSingle(question, "")).toEqual({ valid: false });
+  it("rejects unknown options and malformed payloads", () => {
+    expect(gradeAnswer(content, { selectedOptionId: "zzz" }, POINTS).valid).toBe(
+      false,
+    );
+    expect(gradeAnswer(content, { value: true }, POINTS).valid).toBe(false);
+    expect(gradeAnswer(content, null, POINTS).valid).toBe(false);
+  });
+});
+
+describe("gradeAnswer / MCQ_MULTI", () => {
+  const base: McqMultiContent = {
+    kind: "MCQ_MULTI",
+    options: [
+      { id: "a", text: "A" },
+      { id: "b", text: "B" },
+      { id: "c", text: "C" },
+      { id: "d", text: "D" },
+    ],
+    correctOptionIds: ["a", "b"],
+    shuffleOptions: true,
+    partialCredit: false,
+  };
+
+  it("all-or-nothing: exact set → full, superset → zero", () => {
+    expect(
+      gradeAnswer(base, { selectedOptionIds: ["b", "a"] }, POINTS),
+    ).toMatchObject({ isCorrect: true, pointsAwarded: POINTS });
+    expect(
+      gradeAnswer(base, { selectedOptionIds: ["a", "b", "c"] }, POINTS),
+    ).toMatchObject({ isCorrect: false, pointsAwarded: 0 });
+  });
+
+  it("partial credit: hits minus misses over correct count, floored at zero", () => {
+    const partial: McqMultiContent = { ...base, partialCredit: true };
+    // 1 hit, 0 misses of 2 correct → 0.5 → 10 points
+    expect(
+      gradeAnswer(partial, { selectedOptionIds: ["a"] }, POINTS),
+    ).toMatchObject({ isCorrect: false, correctness: 0.5, pointsAwarded: 10 });
+    // 2 hits, 1 miss → (2-1)/2 = 0.5
+    expect(
+      gradeAnswer(partial, { selectedOptionIds: ["a", "b", "c"] }, POINTS),
+    ).toMatchObject({ correctness: 0.5 });
+    // only misses → clamped to 0
+    expect(
+      gradeAnswer(partial, { selectedOptionIds: ["c", "d"] }, POINTS),
+    ).toMatchObject({ correctness: 0, pointsAwarded: 0 });
+  });
+
+  it("rejects duplicates and unknown ids", () => {
+    expect(
+      gradeAnswer(base, { selectedOptionIds: ["a", "a"] }, POINTS).valid,
+    ).toBe(false);
+    expect(
+      gradeAnswer(base, { selectedOptionIds: ["a", "zzz"] }, POINTS).valid,
+    ).toBe(false);
+  });
+});
+
+describe("gradeAnswer / TRUE_FALSE", () => {
+  const content: TrueFalseContent = {
+    kind: "TRUE_FALSE",
+    correctValue: false,
+    trueLabel: "Fact",
+    falseLabel: "Myth",
+  };
+
+  it("grades boolean answers", () => {
+    expect(gradeAnswer(content, { value: false }, POINTS)).toMatchObject({
+      isCorrect: true,
+    });
+    expect(gradeAnswer(content, { value: true }, POINTS)).toMatchObject({
+      isCorrect: false,
+      reveal: { kind: "TRUE_FALSE", correctValue: false },
+    });
+  });
+});
+
+describe("gradeAnswer / NUMERIC tolerance", () => {
+  const absolute: NumericContent = {
+    kind: "NUMERIC",
+    correctValue: 100,
+    tolerance: 5,
+    toleranceType: "absolute",
+    unitLabel: "mmHg",
+  };
+
+  it("accepts values inside the absolute band, inclusive", () => {
+    expect(gradeAnswer(absolute, { value: 105 }, POINTS)).toMatchObject({
+      isCorrect: true,
+    });
+    expect(gradeAnswer(absolute, { value: 95 }, POINTS)).toMatchObject({
+      isCorrect: true,
+    });
+    expect(gradeAnswer(absolute, { value: 105.01 }, POINTS)).toMatchObject({
+      isCorrect: false,
+    });
+  });
+
+  it("percent tolerance scales with the correct value", () => {
+    const percent: NumericContent = {
+      ...absolute,
+      tolerance: 10,
+      toleranceType: "percent",
+    };
+    expect(gradeAnswer(percent, { value: 109.9 }, POINTS)).toMatchObject({
+      isCorrect: true,
+    });
+    expect(gradeAnswer(percent, { value: 111 }, POINTS)).toMatchObject({
+      isCorrect: false,
+    });
+  });
+
+  it("zero tolerance requires an exact match", () => {
+    const exact: NumericContent = { ...absolute, tolerance: 0 };
+    expect(gradeAnswer(exact, { value: 100 }, POINTS)).toMatchObject({
+      isCorrect: true,
+    });
+    expect(gradeAnswer(exact, { value: 100.0001 }, POINTS)).toMatchObject({
+      isCorrect: false,
+    });
+  });
+
+  it("rejects non-numeric payloads", () => {
+    expect(gradeAnswer(absolute, { value: "100" }, POINTS).valid).toBe(false);
+    expect(gradeAnswer(absolute, { value: Infinity }, POINTS).valid).toBe(false);
+  });
+});
+
+describe("gradeAnswer / SHORT_TEXT normalization + accepted answers", () => {
+  const content: ShortTextContent = {
+    kind: "SHORT_TEXT",
+    acceptedAnswers: ["Mitochondria", "the mitochondrion"],
+    caseSensitive: false,
+  };
+
+  it("accepts any accepted answer", () => {
+    expect(
+      gradeAnswer(content, { text: "the mitochondrion" }, POINTS),
+    ).toMatchObject({ isCorrect: true });
+  });
+
+  it("normalizes case and whitespace", () => {
+    expect(
+      gradeAnswer(content, { text: "  MITOCHONDRIA  " }, POINTS),
+    ).toMatchObject({ isCorrect: true });
+    expect(
+      gradeAnswer(content, { text: "the   mitochondrion" }, POINTS),
+    ).toMatchObject({ isCorrect: true });
+  });
+
+  it("respects case sensitivity when enabled", () => {
+    const sensitive: ShortTextContent = { ...content, caseSensitive: true };
+    expect(
+      gradeAnswer(sensitive, { text: "mitochondria" }, POINTS),
+    ).toMatchObject({ isCorrect: false });
+    expect(
+      gradeAnswer(sensitive, { text: "Mitochondria" }, POINTS),
+    ).toMatchObject({ isCorrect: true });
+  });
+
+  it("preserves diacritics (language content depends on them)", () => {
+    const accents: ShortTextContent = {
+      kind: "SHORT_TEXT",
+      acceptedAnswers: ["côte"],
+      caseSensitive: false,
+    };
+    expect(gradeAnswer(accents, { text: "cote" }, POINTS)).toMatchObject({
+      isCorrect: false,
+    });
+    expect(gradeAnswer(accents, { text: "CÔTE" }, POINTS)).toMatchObject({
+      isCorrect: true,
+    });
+  });
+});
+
+describe("gradeAnswer / ORDERING", () => {
+  const content: OrderingContent = {
+    kind: "ORDERING",
+    items: [
+      { id: "one", text: "First" },
+      { id: "two", text: "Second" },
+      { id: "three", text: "Third" },
+    ],
+  };
+
+  it("full credit only for the exact order", () => {
+    expect(
+      gradeAnswer(content, { orderedIds: ["one", "two", "three"] }, POINTS),
+    ).toMatchObject({ isCorrect: true, pointsAwarded: POINTS });
+    expect(
+      gradeAnswer(content, { orderedIds: ["two", "one", "three"] }, POINTS),
+    ).toMatchObject({ isCorrect: false, pointsAwarded: 0 });
+  });
+
+  it("rejects incomplete or duplicated orderings", () => {
+    expect(
+      gradeAnswer(content, { orderedIds: ["one", "two"] }, POINTS).valid,
+    ).toBe(false);
+    expect(
+      gradeAnswer(content, { orderedIds: ["one", "one", "three"] }, POINTS)
+        .valid,
+    ).toBe(false);
+  });
+});
+
+describe("gradeAnswer / MATCHING", () => {
+  const content: MatchingContent = {
+    kind: "MATCHING",
+    pairs: [
+      { leftId: "l1", rightId: "r1", left: "France", right: "Paris" },
+      { leftId: "l2", rightId: "r2", left: "Japan", right: "Tokyo" },
+      { leftId: "l3", rightId: "r3", left: "Kenya", right: "Nairobi" },
+    ],
+    partialCredit: true,
+  };
+
+  it("full credit for all pairs, partial credit per pair", () => {
+    expect(
+      gradeAnswer(
+        content,
+        { matches: { l1: "r1", l2: "r2", l3: "r3" } },
+        30,
+      ),
+    ).toMatchObject({ isCorrect: true, pointsAwarded: 30 });
+    expect(
+      gradeAnswer(
+        content,
+        { matches: { l1: "r1", l2: "r3", l3: "r2" } },
+        30,
+      ),
+    ).toMatchObject({ isCorrect: false, correctness: 1 / 3, pointsAwarded: 10 });
+  });
+
+  it("all-or-nothing when partial credit is off", () => {
+    const strict: MatchingContent = { ...content, partialCredit: false };
+    expect(
+      gradeAnswer(strict, { matches: { l1: "r1", l2: "r3", l3: "r2" } }, 30),
+    ).toMatchObject({ isCorrect: false, pointsAwarded: 0 });
+  });
+
+  it("rejects incomplete matches and reused targets", () => {
+    expect(
+      gradeAnswer(content, { matches: { l1: "r1" } }, POINTS).valid,
+    ).toBe(false);
+    expect(
+      gradeAnswer(content, { matches: { l1: "r1", l2: "r1", l3: "r3" } }, POINTS)
+        .valid,
+    ).toBe(false);
+    expect(
+      gradeAnswer(content, { matches: { l1: "r1", l2: "r2", l3: "zzz" } }, POINTS)
+        .valid,
+    ).toBe(false);
   });
 });

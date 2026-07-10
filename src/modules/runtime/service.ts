@@ -2,22 +2,28 @@ import { Prisma } from "@/generated/prisma/client";
 import type { GameSession, QuestionResponse } from "@/generated/prisma/client";
 import { conflict, forbidden, notFound, unprocessable } from "@/lib/errors";
 import { prisma } from "@/lib/prisma";
+import { resolvePlayerImageUrls } from "@/modules/media/service";
 import {
   findActivityNode,
   loadDefinition,
   type GameDefinition,
 } from "@/modules/publishing/definition";
 import type { SubmitResponseInput } from "@/modules/runtime/api-schemas";
-import { gradeMcqSingle } from "@/modules/runtime/grading";
+import {
+  gradeAnswer,
+  revealFor,
+  type AnswerReveal,
+} from "@/modules/runtime/grading";
 import { toPlayerView, type PlayerGameView } from "@/modules/runtime/player-view";
 
 export interface AnsweredItem {
   activityNodeId: string;
-  selectedOptionId: string | null;
+  /** The learner's stored answer payload (type-specific shape). */
+  answer: unknown;
   isCorrect: boolean;
   pointsAwarded: number;
   // Already graded, so revealing these is safe.
-  correctOptionId: string;
+  reveal: AnswerReveal;
   explanation: string | null;
 }
 
@@ -40,9 +46,10 @@ export interface SessionPayload {
 export interface SubmitResult {
   replayed: boolean;
   isCorrect: boolean;
-  correctOptionId: string;
-  explanation: string | null;
+  correctness: number;
   pointsAwarded: number;
+  reveal: AnswerReveal;
+  explanation: string | null;
   progress: Omit<SessionProgress, "answered">;
 }
 
@@ -97,10 +104,10 @@ function buildProgress(
     }
     answered.push({
       activityNodeId: response.activityNodeId,
-      selectedOptionId: response.selectedOptionId,
+      answer: response.answer,
       isCorrect: response.isCorrect,
       pointsAwarded: response.pointsAwarded,
-      correctOptionId: found.activity.question.correctOptionId,
+      reveal: revealFor(found.activity.question.content),
       explanation: found.activity.question.explanation,
     });
   }
@@ -125,7 +132,9 @@ async function buildSessionPayload(
   return {
     sessionId: session.id,
     displayName: session.displayName,
-    playerView: toPlayerView(definition, session.id),
+    playerView: await resolvePlayerImageUrls(
+      toPlayerView(definition, session.id),
+    ),
     progress: buildProgress(session, definition, responses),
   };
 }
@@ -206,12 +215,14 @@ function replayedResult(
   if (!found) {
     throw notFound("Activity no longer exists in this game version");
   }
+  const points = found.activity.question.points;
   return {
     replayed: true,
     isCorrect: stored.isCorrect,
-    correctOptionId: found.activity.question.correctOptionId,
-    explanation: found.activity.question.explanation,
+    correctness: points > 0 ? stored.pointsAwarded / points : 0,
     pointsAwarded: stored.pointsAwarded,
+    reveal: revealFor(found.activity.question.content),
+    explanation: found.activity.question.explanation,
     progress: progressSummary(session),
   };
 }
@@ -256,20 +267,25 @@ export async function submitResponse(
     );
   }
 
-  const grade = gradeMcqSingle(question, input.selectedOptionId);
+  const grade = gradeAnswer(question.content, input.answer, question.points);
   if (!grade.valid) {
-    throw unprocessable("Unknown option for this question");
+    throw unprocessable(grade.reason);
   }
 
   try {
     const updatedSession = await prisma.$transaction(async (tx) => {
+      const storedAnswer = input.answer as Prisma.InputJsonValue;
       await tx.questionResponse.create({
         data: {
           sessionId,
           questionVersionId: question.questionVersionId,
           activityNodeId: activity.id,
-          answer: { selectedOptionId: input.selectedOptionId },
-          selectedOptionId: input.selectedOptionId,
+          answer: storedAnswer,
+          // Denormalized for distractor analytics on single-choice questions.
+          selectedOptionId:
+            question.content.kind === "MCQ_SINGLE"
+              ? (input.answer as { selectedOptionId: string }).selectedOptionId
+              : null,
           isCorrect: grade.isCorrect,
           pointsAwarded: grade.pointsAwarded,
           responseTimeMs: input.responseTimeMs ?? null,
@@ -310,9 +326,10 @@ export async function submitResponse(
     return {
       replayed: false,
       isCorrect: grade.isCorrect,
-      correctOptionId: question.correctOptionId,
-      explanation: question.explanation,
+      correctness: grade.correctness,
       pointsAwarded: grade.pointsAwarded,
+      reveal: grade.reveal,
+      explanation: question.explanation,
       progress: progressSummary(updatedSession),
     };
   } catch (error) {

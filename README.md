@@ -2,7 +2,7 @@
 
 A web platform for building and publishing browser-based educational games — for **any** subject: mathematics, science, medicine, history, language learning, test preparation, professional and continuing education. A single creator authors questions inside a game structure (chapters → quests → activities), publishes immutable game versions, and shares them with learners through a hosted link or an iframe embed. Learners play anonymously in the browser; the creator reviews results per question and per session.
 
-> **Status:** Phase 1 vertical slice — the complete create → publish → play → results loop works end-to-end and is covered by unit, integration, and e2e tests. See [Roadmap](#roadmap) for what comes next. "QuestForge" is a working title; branding is a single string swap.
+> **Status:** Phases 1–2 complete — the full create → publish → play → results loop with **seven question types**, question banks with reuse across games, image attachments (MinIO/S3 with signed URLs), Markdown + LaTeX rendering, and CSV/JSON import-export. Covered by unit, integration, and e2e tests. See [Roadmap](#roadmap). "QuestForge" is a working title; branding is a single string swap.
 
 ## Quickstart
 
@@ -29,13 +29,14 @@ Sign in with `SEED_CREATOR_EMAIL` / `SEED_CREATOR_PASSWORD` from your `.env` (de
 
 ### The five-minute tour
 
-1. **Dashboard** → *New game* → title, subject, audience, theme.
-2. In the builder, *Add question* → single-answer multiple choice with options, correct answer, explanation, difficulty, points.
-3. *Preview* plays the draft exactly as a learner will see it (responses aren't saved).
-4. *Publish* → validation runs, an immutable version is compiled, and you get a **share link** plus an **iframe embed code**.
-5. Open the share link in a private window: enter a display name, play, see feedback and the completion screen.
-6. Back in the builder: *Results* shows sessions, completion rate, per-question correct rates, and the most common wrong answer.
-7. Edit anything — the live game is untouched until you *Publish new version*. Roll back to any earlier version from the publish panel.
+1. **Dashboard** → *New game* → title, subject, audience, theme. The seeded **Orbit Lab** game shows every question type already published.
+2. In the builder, *Add question* → pick a type: **multiple choice, multiple select, true/false, numeric (± tolerance), short text, ordering, or matching**. Stems and explanations support **Markdown and LaTeX** (`$CO_2$`), and any question can carry an **image** (uploaded once, reused everywhere, alt text required).
+3. *From bank* reuses questions across games; the **Question banks** section manages your library — search, filter, edit, duplicate, archive, **import/export (CSV/JSON with templates)**.
+4. *Preview* plays the draft exactly as a learner will see it (responses aren't saved).
+5. *Publish* → validation runs, an immutable version is compiled, and you get a **share link** plus an **iframe embed code**.
+6. Open the share link in a private window: enter a display name, play, see feedback (with partial credit where enabled) and the completion screen.
+7. Back in the builder: *Results* shows sessions, completion rate, per-question correct rates, and the most common wrong answer.
+8. Edit anything — the live game is untouched until you *Publish new version*. Roll back to any earlier version from the publish panel.
 
 ## Commands
 
@@ -65,7 +66,7 @@ src/
     publishing/   Publish validation → snapshot compiler → immutable GameVersions
     runtime/      Learner sessions, player-safe projection, grading, REST API
     analytics/    Per-game and per-question result aggregation
-    media/        S3/MinIO client (provisioned; UI arrives in Phase 2)
+    media/        Private image storage: uploads, library picker, signed URLs
   lib/            prisma singleton, env validation, errors, slug/hash/id utils
   app/            Thin routes: (auth) login · (creator) dashboard/builder/results
                   · (play) /play/[slug] + /preview/[gameId] · /api/play/* + health
@@ -79,6 +80,8 @@ src/
 - **Creator writes via Server Actions; learner runtime via REST.** Actions are Zod-validated and call `requireCreator()` individually (the route proxy is a UX-only cookie check — never authorization). The runtime API is plain HTTP so embeds and anonymous contexts work.
 - **Idempotent submissions.** Client-generated UUID per attempt; DB unique constraints `(sessionId, idempotencyKey)` and `(sessionId, activityNodeId)`; insert-then-catch (never check-then-insert), so retries and double-clicks can't double-score. Verified under concurrency in integration tests.
 - **Subject-agnostic by construction.** Subject/audience are free text; themes and terminology (what XP is called, etc.) are per-game presets in a code-side registry — adding one never needs a migration.
+- **One content pipeline for every question type.** Each type contributes a Zod union member (stored content), an author payload (form shape), a grading function with an answer-reveal payload, and a player-safe projection. Ordering/matching ALWAYS ship shuffled with independent ids, so the payload can't leak answers even in devtools.
+- **Media is private by default.** Uploads land in a private bucket; every read uses a short-lived signed URL (verified: unsigned access is 403). Snapshots store asset ids, and URLs are resolved at serve time.
 
 ### Learner data flow
 
@@ -120,13 +123,15 @@ The app is a standard Next.js server: any Docker-capable host (or Node host) + P
 
 ## Known limitations (deliberate, per phase plan)
 
-- One question type (single-answer MCQ); banks exist but have no dedicated UI yet.
 - Anonymous learners only — access codes, learner accounts, cohorts arrive in Phase 7 (schema already accommodates them).
-- No media uploads yet (MinIO provisioned, unused). No email verification/reset yet (Mailpit provisioned; seeded creator is pre-verified).
+- CSV import/export covers the five "flat" types; ordering/matching travel via JSON only. QTI is future work.
+- Images upload as-is (no server-side compression/thumbnails yet — Phase 6 media pipeline); video/audio also Phase 6.
+- Question tags are stored and imported but have no editor UI yet; tag-based filtering lands with mastery tracking.
+- No email verification/reset yet (Mailpit provisioned; seeded creator is pre-verified).
 - Chapters/quests are implicit (one default each); the outline editor with drag-and-drop is Phase 3.
 - No rate limiting yet (Phase 9). Embed allowed-domain enforcement is Phase 5 (the embed code works today).
 - Session cookies don't slide (30-day absolute expiry) — acceptable single-creator tradeoff.
 
 ## Roadmap
 
-P2 question types + banks UI + import/export + rich text/LaTeX + images → P3 encounter engine + outline editor → P4 theme/map editors, XP/achievements config, focus mode → P5 embed hardening, access protection, static export → P6 video/audio + timestamped questions + hotspots → P7 cohorts, learner accounts, full analytics, certificates → P8 AI-assisted authoring (optional, human-reviewed) → P9 accessibility/security/performance hardening.
+~~P2 question types + banks UI + import/export + rich text/LaTeX + images~~ (done) → P3 encounter engine + outline editor → P4 theme/map editors, XP/achievements config, focus mode → P5 embed hardening, access protection, static export → P6 video/audio + timestamped questions + hotspots → P7 cohorts, learner accounts, full analytics, certificates → P8 AI-assisted authoring (optional, human-reviewed) → P9 accessibility/security/performance hardening.

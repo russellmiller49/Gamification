@@ -25,3 +25,12 @@ Educational game builder platform. Read README.md for product/architecture. Key 
 - **shadcn/ui is Base UI-based**: Button has no `asChild` — use `src/components/ui/link-button.tsx` for link navigation (keeps role=link semantics; Base UI's `render` prop announces role=button). `form.tsx` is vendored (registry no longer ships RHF bindings).
 - **Auth.js v5 beta**: credentials provider ⇒ JWT strategy; `auth.config.ts` (no native imports) is split from `auth.ts` (argon2). Session augmentation in `src/modules/auth/types.d.ts`.
 - **Zod 4**: `z.email()`, `z.uuid()`, `z.cuid()` (not `z.string().email()` etc.).
+
+## Adding a question type (the Phase 2 pattern)
+1. Content schema union member in `content-schemas.ts` (+ QUESTION_TYPES/labels) and Prisma enum value (migration).
+2. Author payload schema in `schemas.ts`; draft shape + conversions in `drafts.ts` (pure — content→draft→payload round-trips are how edit forms AND import/export work).
+3. `buildContentFromAuthor` case in `questions/service.ts` (assigns stable ids).
+4. Answer schema in `runtime/answers.ts`, grader + reveal in `runtime/grading.ts`.
+5. Player projection case in `runtime/player-view.ts` — strip ALL grading data; shuffle anything whose order/pairing encodes the answer (use `shuffleAvoidingIdentity`).
+6. Editor component in `components/editor/TypeEditors.tsx` + dialog case; player input + feedback case in `runtime/components/QuestionCard.tsx`.
+7. Unit tests: grading + player-view leak checks; extend the multi-type integration test.

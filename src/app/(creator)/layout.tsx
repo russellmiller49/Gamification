@@ -23,6 +23,12 @@ export default async function CreatorLayout({
             >
               Dashboard
             </Link>
+            <Link
+              href="/banks"
+              className="text-sm text-muted-foreground hover:text-foreground"
+            >
+              Question banks
+            </Link>
           </nav>
           <div className="flex items-center gap-3">
             <span className="hidden text-sm text-muted-foreground sm:inline">

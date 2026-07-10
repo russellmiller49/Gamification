@@ -26,23 +26,27 @@ async function setup() {
   });
   const definition = loadDefinition(game.currentVersion!.definition);
   const firstActivity = definition.chapters[0]!.quests[0]!.activities[0]!;
+  const content = firstActivity.question.content;
+  if (content.kind !== "MCQ_SINGLE") {
+    throw new Error("fixture expects MCQ_SINGLE");
+  }
   const learner = await createTestLearner();
   const payload = await startSession({
     slug: game.slug,
     learnerId: learner.id,
   });
-  return { payload, learner, firstActivity };
+  return { payload, learner, firstActivity, content };
 }
 
 describe("idempotent submission", () => {
   it("replays the stored result for a duplicate idempotency key", async () => {
-    const { payload, learner, firstActivity } = await setup();
+    const { payload, learner, firstActivity, content } = await setup();
     const key = crypto.randomUUID();
     const input = {
       idempotencyKey: key,
       activityNodeId: firstActivity.id,
       questionVersionId: firstActivity.question.questionVersionId,
-      selectedOptionId: firstActivity.question.correctOptionId,
+      answer: { selectedOptionId: content.correctOptionId },
     };
 
     const first = await submitResponse(
@@ -75,12 +79,12 @@ describe("idempotent submission", () => {
   });
 
   it("rejects a second answer to the same activity with a new key", async () => {
-    const { payload, learner, firstActivity } = await setup();
+    const { payload, learner, firstActivity, content } = await setup();
     await submitResponse(payload.sessionId, learner.anonymousKey, {
       idempotencyKey: crypto.randomUUID(),
       activityNodeId: firstActivity.id,
       questionVersionId: firstActivity.question.questionVersionId,
-      selectedOptionId: firstActivity.question.correctOptionId,
+      answer: { selectedOptionId: content.correctOptionId },
     });
 
     await expect(
@@ -88,7 +92,7 @@ describe("idempotent submission", () => {
         idempotencyKey: crypto.randomUUID(),
         activityNodeId: firstActivity.id,
         questionVersionId: firstActivity.question.questionVersionId,
-        selectedOptionId: firstActivity.question.options[0]!.id,
+        answer: { selectedOptionId: content.options[0]!.id },
       }),
     ).rejects.toMatchObject({ code: "ALREADY_ANSWERED" });
 
@@ -99,13 +103,13 @@ describe("idempotent submission", () => {
   });
 
   it("handles concurrent duplicates: one row, both callers get a result", async () => {
-    const { payload, learner, firstActivity } = await setup();
+    const { payload, learner, firstActivity, content } = await setup();
     const key = crypto.randomUUID();
     const input = {
       idempotencyKey: key,
       activityNodeId: firstActivity.id,
       questionVersionId: firstActivity.question.questionVersionId,
-      selectedOptionId: firstActivity.question.correctOptionId,
+      answer: { selectedOptionId: content.correctOptionId },
     };
 
     const [a, b] = await Promise.all([
@@ -134,7 +138,7 @@ describe("idempotent submission", () => {
         idempotencyKey: crypto.randomUUID(),
         activityNodeId: firstActivity.id,
         questionVersionId: firstActivity.question.questionVersionId,
-        selectedOptionId: "not-a-real-option",
+        answer: { selectedOptionId: "not-a-real-option" },
       }),
     ).rejects.toMatchObject({ code: "UNPROCESSABLE" });
   });

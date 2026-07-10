@@ -17,10 +17,20 @@ enum GameStatus {
   ARCHIVED
 }
 
-// Grows per phase: MCQ_MULTI, TRUE_FALSE, NUMERIC, SHORT_TEXT, FILL_BLANK,
-// MATCHING, ORDERING, ...
+// Grows per phase: FILL_BLANK, HOTSPOT, CASE, BRANCHING, ...
 enum QuestionType {
   MCQ_SINGLE
+  MCQ_MULTI
+  TRUE_FALSE
+  NUMERIC
+  SHORT_TEXT
+  ORDERING
+  MATCHING
+}
+
+// Grows per phase: VIDEO, AUDIO, DOCUMENT
+enum MediaKind {
+  IMAGE
 }
 
 enum QuestionStatus {
@@ -68,7 +78,32 @@ model Creator {
   games             Game[]
   questionBanks     QuestionBank[]
   questions         Question[]
+  mediaAssets       MediaAsset[]
   publishedVersions GameVersion[]  @relation("PublishedBy")
+}
+
+// ---------------------------------------------------------------------------
+// Media
+// ---------------------------------------------------------------------------
+
+model MediaAsset {
+  id         String    @id @default(cuid())
+  creatorId  String
+  kind       MediaKind @default(IMAGE)
+  fileName   String
+  mimeType   String
+  sizeBytes  Int
+  // Object storage key; never exposed directly — access via signed URLs.
+  storageKey String    @unique
+  width      Int?
+  height     Int?
+  altText    String    @default("")
+  deletedAt  DateTime?
+  createdAt  DateTime  @default(now())
+
+  creator Creator @relation(fields: [creatorId], references: [id])
+
+  @@index([creatorId, kind, deletedAt])
 }
 
 // ---------------------------------------------------------------------------
@@ -199,6 +234,8 @@ model Question {
   // Type-specific payload validated by a Zod discriminated union; for
   // MCQ_SINGLE: { kind, options[{id,text}], correctOptionId, shuffleOptions }.
   content             Json
+  // Optional attached image: { assetId, altText }. Mirrored into snapshots.
+  image               Json?
   status              QuestionStatus @default(DRAFT)
   latestVersionNumber Int            @default(0)
   // Canonical-JSON sha256 of the versionable payload; publishing cuts a new

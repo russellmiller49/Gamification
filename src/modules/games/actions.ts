@@ -1,9 +1,8 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { ZodError } from "zod";
 
-import { isAppError } from "@/lib/errors";
+import { toActionError, type ActionResult } from "@/lib/action-result";
 import { requireCreator } from "@/modules/auth/guards";
 import {
   createGameSchema,
@@ -15,24 +14,6 @@ import {
   softDeleteGame,
   updateGame,
 } from "@/modules/games/service";
-
-export type ActionResult<T> =
-  | { ok: true; data: T }
-  | { ok: false; error: string };
-
-function toActionError(error: unknown): { ok: false; error: string } {
-  if (isAppError(error)) {
-    return { ok: false, error: error.message };
-  }
-  if (error instanceof ZodError) {
-    return {
-      ok: false,
-      error: error.issues.map((issue) => issue.message).join("; "),
-    };
-  }
-  // Anything else (including NEXT_REDIRECT) propagates to Next.
-  throw error;
-}
 
 export async function createGameAction(
   input: unknown,

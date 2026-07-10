@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { createGame } from "@/modules/games/service";
-import { createMcqQuestion } from "@/modules/questions/service";
+import { createQuestion } from "@/modules/questions/service";
 
 /** Empties every app table between tests (single shared test database). */
 export async function truncateAll(): Promise<void> {
@@ -42,23 +42,35 @@ export async function createGameWithQuestions(): Promise<TestGameFixture> {
     themeKey: "classic",
   });
 
-  const question1 = await createMcqQuestion(creator.id, {
+  const question1 = await createQuestion(creator.id, {
     gameId: game.id,
     stem: "What is 2 + 2?",
     explanation: "Two plus two equals four.",
     difficulty: 1,
     points: 10,
-    options: [{ text: "3" }, { text: "4" }, { text: "5" }],
-    correctIndex: 1,
+    tags: [],
+    image: null,
+    typePayload: {
+      kind: "MCQ_SINGLE",
+      options: [{ text: "3" }, { text: "4" }, { text: "5" }],
+      correctIndex: 1,
+      shuffleOptions: true,
+    },
   });
-  const question2 = await createMcqQuestion(creator.id, {
+  const question2 = await createQuestion(creator.id, {
     gameId: game.id,
     stem: "Which planet is closest to the sun?",
     explanation: "Mercury orbits closest to the sun.",
     difficulty: 2,
     points: 15,
-    options: [{ text: "Venus" }, { text: "Mercury" }, { text: "Mars" }],
-    correctIndex: 1,
+    tags: [],
+    image: null,
+    typePayload: {
+      kind: "MCQ_SINGLE",
+      options: [{ text: "Venus" }, { text: "Mercury" }, { text: "Mars" }],
+      correctIndex: 1,
+      shuffleOptions: true,
+    },
   });
 
   return {

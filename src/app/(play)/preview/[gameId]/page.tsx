@@ -6,7 +6,9 @@ import { isAppError } from "@/lib/errors";
 import { requireCreatorPage } from "@/modules/auth/guards";
 import { getGameWithStructure } from "@/modules/games/service";
 import { getTheme } from "@/modules/games/themes";
+import { resolvePlayerImageUrls } from "@/modules/media/service";
 import { compileGameDefinition } from "@/modules/publishing/compiler";
+import { toPlayerView } from "@/modules/runtime/player-view";
 import { validateGameForPublish } from "@/modules/publishing/validation";
 import type { QuestionSnapshot } from "@/modules/questions/content-schemas";
 import {
@@ -101,6 +103,9 @@ export default async function PreviewPage({
   });
 
   const theme = getTheme(game.themeKey);
+  const previewView = await resolvePlayerImageUrls(
+    toPlayerView(definition, "preview"),
+  );
 
   return (
     <div className="space-y-0">
@@ -124,6 +129,7 @@ export default async function PreviewPage({
         }}
         theme={theme}
         previewDefinition={definition}
+        previewView={previewView}
       />
     </div>
   );

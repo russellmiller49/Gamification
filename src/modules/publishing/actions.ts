@@ -1,9 +1,9 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { z, ZodError } from "zod";
+import { z } from "zod";
 
-import { isAppError } from "@/lib/errors";
+import { toActionError } from "@/lib/action-result";
 import { requireCreator } from "@/modules/auth/guards";
 import {
   publishGame,
@@ -21,19 +21,6 @@ const rollbackSchema = z.object({
 export type PublishActionResult =
   | { ok: true; versionNumber: number; playUrl: string }
   | { ok: false; error: string; issues?: PublishIssue[] };
-
-function toError(error: unknown): { ok: false; error: string } {
-  if (isAppError(error)) {
-    return { ok: false, error: error.message };
-  }
-  if (error instanceof ZodError) {
-    return {
-      ok: false,
-      error: error.issues.map((issue) => issue.message).join("; "),
-    };
-  }
-  throw error;
-}
 
 export async function publishGameAction(
   input: unknown,
@@ -53,7 +40,7 @@ export async function publishGameAction(
     revalidatePath("/dashboard");
     return result;
   } catch (error) {
-    return toError(error);
+    return toActionError(error);
   }
 }
 
@@ -67,7 +54,7 @@ export async function rollbackGameAction(
     revalidatePath(`/games/${parsed.gameId}`);
     return { ok: true };
   } catch (error) {
-    return toError(error);
+    return toActionError(error);
   }
 }
 
@@ -82,6 +69,6 @@ export async function unpublishGameAction(
     revalidatePath("/dashboard");
     return { ok: true };
   } catch (error) {
-    return toError(error);
+    return toActionError(error);
   }
 }

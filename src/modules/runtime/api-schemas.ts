@@ -12,7 +12,9 @@ export const submitResponseSchema = z.object({
   idempotencyKey: z.uuid(),
   activityNodeId: z.string().min(1),
   questionVersionId: z.string().min(1),
-  selectedOptionId: z.string().min(1),
+  // Type-specific payload; validated against the question's answer schema
+  // (per snapshot) inside the runtime service.
+  answer: z.unknown(),
   responseTimeMs: z.number().int().positive().optional(),
 });
 

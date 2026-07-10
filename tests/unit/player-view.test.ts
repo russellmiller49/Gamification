@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import type { GameDefinition } from "@/modules/publishing/definition";
+import type { QuestionContent } from "@/modules/questions/content-schemas";
 import { toPlayerView } from "@/modules/runtime/player-view";
 
-function definition(shuffle: boolean): GameDefinition {
+function definitionWith(content: QuestionContent): GameDefinition {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     game: {
       gameId: "g1",
       title: "Game",
@@ -38,19 +39,13 @@ function definition(shuffle: boolean): GameDefinition {
                   questionId: "qq1",
                   questionVersionId: "qv1",
                   versionNumber: 1,
-                  type: "MCQ_SINGLE",
-                  stem: "Pick A",
+                  type: content.kind,
+                  stem: "Stem",
                   explanation: "Secret explanation",
                   difficulty: 1,
                   points: 10,
-                  options: [
-                    { id: "a", text: "A" },
-                    { id: "b", text: "B" },
-                    { id: "c", text: "C" },
-                    { id: "d", text: "D" },
-                  ],
-                  correctOptionId: "a",
-                  shuffleOptions: shuffle,
+                  image: null,
+                  content,
                 },
               },
             ],
@@ -61,45 +56,180 @@ function definition(shuffle: boolean): GameDefinition {
   };
 }
 
-describe("toPlayerView", () => {
-  it("never serializes correct answers or explanations", () => {
-    const view = toPlayerView(definition(true), "session-1");
-    const serialized = JSON.stringify(view);
-    expect(serialized).not.toContain("correctOptionId");
-    expect(serialized).not.toContain("Secret explanation");
-    expect(serialized).not.toContain("shuffleOptions");
-  });
+const mcqContent: QuestionContent = {
+  kind: "MCQ_SINGLE",
+  options: [
+    { id: "a", text: "A" },
+    { id: "b", text: "B" },
+    { id: "c", text: "C" },
+    { id: "d", text: "D" },
+  ],
+  correctOptionId: "a",
+  shuffleOptions: true,
+};
 
+function firstQuestion(view: ReturnType<typeof toPlayerView>) {
+  return view.chapters[0]!.quests[0]!.activities[0]!.question;
+}
+
+describe("toPlayerView — answer stripping", () => {
+  it("never serializes grading data for any type", () => {
+    const contents: QuestionContent[] = [
+      mcqContent,
+      {
+        kind: "MCQ_MULTI",
+        options: mcqContent.kind === "MCQ_SINGLE" ? mcqContent.options : [],
+        correctOptionIds: ["a", "b"],
+        shuffleOptions: true,
+        partialCredit: true,
+      },
+      { kind: "TRUE_FALSE", correctValue: true, trueLabel: "T", falseLabel: "F" },
+      {
+        kind: "NUMERIC",
+        correctValue: 42,
+        tolerance: 1,
+        toleranceType: "absolute",
+        unitLabel: "kg",
+      },
+      {
+        kind: "SHORT_TEXT",
+        acceptedAnswers: ["secret answer"],
+        caseSensitive: false,
+      },
+      {
+        kind: "ORDERING",
+        items: [
+          { id: "i1", text: "One" },
+          { id: "i2", text: "Two" },
+          { id: "i3", text: "Three" },
+        ],
+      },
+      {
+        kind: "MATCHING",
+        pairs: [
+          { leftId: "l1", rightId: "r1", left: "L1", right: "R1" },
+          { leftId: "l2", rightId: "r2", left: "L2", right: "R2" },
+        ],
+        partialCredit: true,
+      },
+    ];
+
+    for (const content of contents) {
+      const serialized = JSON.stringify(
+        toPlayerView(definitionWith(content), "seed"),
+      );
+      expect(serialized).not.toContain("correctOptionId");
+      expect(serialized).not.toContain("correctOptionIds");
+      expect(serialized).not.toContain("correctValue");
+      expect(serialized).not.toContain("acceptedAnswers");
+      expect(serialized).not.toContain("tolerance");
+      expect(serialized).not.toContain("Secret explanation");
+      expect(serialized).not.toContain("secret answer");
+      expect(serialized).not.toContain("explanation");
+    }
+  });
+});
+
+describe("toPlayerView — choice shuffling", () => {
   it("keeps every option exactly once when shuffling", () => {
-    const view = toPlayerView(definition(true), "session-1");
-    const options =
-      view.chapters[0]!.quests[0]!.activities[0]!.question.options;
-    expect(options.map((o) => o.id).sort()).toEqual(["a", "b", "c", "d"]);
+    const view = toPlayerView(definitionWith(mcqContent), "session-1");
+    const content = firstQuestion(view).content;
+    if (content.kind !== "MCQ_SINGLE") {
+      throw new Error("wrong kind");
+    }
+    expect(content.options.map((o) => o.id).sort()).toEqual([
+      "a",
+      "b",
+      "c",
+      "d",
+    ]);
   });
 
-  it("shuffles deterministically per session seed", () => {
-    const a1 = toPlayerView(definition(true), "session-1");
-    const a2 = toPlayerView(definition(true), "session-1");
-    expect(a1).toEqual(a2);
-  });
-
-  it("varies shuffles across sessions (some seed pair differs)", () => {
-    const orders = new Set(
-      ["s1", "s2", "s3", "s4", "s5", "s6"].map((seed) =>
-        toPlayerView(definition(true), seed)
-          .chapters[0]!.quests[0]!.activities[0]!.question.options.map(
-            (o) => o.id,
-          )
-          .join(","),
-      ),
-    );
-    expect(orders.size).toBeGreaterThan(1);
+  it("is deterministic per seed and varies across seeds", () => {
+    const order = (seed: string) => {
+      const content = firstQuestion(
+        toPlayerView(definitionWith(mcqContent), seed),
+      ).content;
+      return content.kind === "MCQ_SINGLE"
+        ? content.options.map((o) => o.id).join(",")
+        : "";
+    };
+    expect(order("s1")).toBe(order("s1"));
+    const distinct = new Set(["s1", "s2", "s3", "s4", "s5", "s6"].map(order));
+    expect(distinct.size).toBeGreaterThan(1);
   });
 
   it("preserves authored order when shuffling is disabled", () => {
-    const view = toPlayerView(definition(false), "session-1");
-    const options =
-      view.chapters[0]!.quests[0]!.activities[0]!.question.options;
-    expect(options.map((o) => o.id)).toEqual(["a", "b", "c", "d"]);
+    const view = toPlayerView(
+      definitionWith({ ...mcqContent, shuffleOptions: false }),
+      "session-1",
+    );
+    const content = firstQuestion(view).content;
+    if (content.kind !== "MCQ_SINGLE") {
+      throw new Error("wrong kind");
+    }
+    expect(content.options.map((o) => o.id)).toEqual(["a", "b", "c", "d"]);
+  });
+});
+
+describe("toPlayerView — ordering never leaks the correct order", () => {
+  const orderingContent: QuestionContent = {
+    kind: "ORDERING",
+    items: [
+      { id: "i1", text: "One" },
+      { id: "i2", text: "Two" },
+      { id: "i3", text: "Three" },
+      { id: "i4", text: "Four" },
+    ],
+  };
+
+  it("ships items in a non-identity permutation for many seeds", () => {
+    for (let i = 0; i < 25; i += 1) {
+      const content = firstQuestion(
+        toPlayerView(definitionWith(orderingContent), `seed-${i}`),
+      ).content;
+      if (content.kind !== "ORDERING") {
+        throw new Error("wrong kind");
+      }
+      expect(content.items.map((item) => item.id)).not.toEqual([
+        "i1",
+        "i2",
+        "i3",
+        "i4",
+      ]);
+      expect(content.items.map((item) => item.id).sort()).toEqual([
+        "i1",
+        "i2",
+        "i3",
+        "i4",
+      ]);
+    }
+  });
+});
+
+describe("toPlayerView — matching never leaks pairing", () => {
+  const matchingContent: QuestionContent = {
+    kind: "MATCHING",
+    pairs: [
+      { leftId: "l1", rightId: "r1", left: "France", right: "Paris" },
+      { leftId: "l2", rightId: "r2", left: "Japan", right: "Tokyo" },
+      { leftId: "l3", rightId: "r3", left: "Kenya", right: "Nairobi" },
+    ],
+    partialCredit: true,
+  };
+
+  it("left and right ids are disjoint and rights are not aligned", () => {
+    const content = firstQuestion(
+      toPlayerView(definitionWith(matchingContent), "seed-x"),
+    ).content;
+    if (content.kind !== "MATCHING") {
+      throw new Error("wrong kind");
+    }
+    const leftIds = new Set(content.lefts.map((l) => l.id));
+    for (const right of content.rights) {
+      expect(leftIds.has(right.id)).toBe(false);
+    }
+    // Rights must not sit in pair order (which would visually leak matches).
+    expect(content.rights.map((r) => r.id)).not.toEqual(["r1", "r2", "r3"]);
   });
 });

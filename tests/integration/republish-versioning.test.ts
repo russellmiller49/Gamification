@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { loadDefinition } from "@/modules/publishing/definition";
 import { publishGame, rollbackGame } from "@/modules/publishing/service";
-import { updateMcqQuestion } from "@/modules/questions/service";
+import { updateQuestion } from "@/modules/questions/service";
 import { startSession, submitResponse } from "@/modules/runtime/service";
 import {
   createGameWithQuestions,
@@ -36,15 +36,20 @@ describe("republish and versioning", () => {
 
     // Creator edits the first question and republishes.
     const editedQuestionId = questionIds[0]!;
-    await updateMcqQuestion(creatorId, {
-      gameId,
+    await updateQuestion(creatorId, {
       questionId: editedQuestionId,
       stem: "What is 3 + 3?",
       explanation: "Three plus three equals six.",
       difficulty: 1,
       points: 10,
-      options: [{ text: "5" }, { text: "6" }, { text: "7" }],
-      correctIndex: 1,
+      tags: [],
+      image: null,
+      typePayload: {
+        kind: "MCQ_SINGLE",
+        options: [{ text: "5" }, { text: "6" }, { text: "7" }],
+        correctIndex: 1,
+        shuffleOptions: true,
+      },
     });
     const republished = await publishGame(creatorId, gameId);
     expect(republished.ok).toBe(true);
@@ -60,6 +65,10 @@ describe("republish and versioning", () => {
     expect(versions).toHaveLength(2);
 
     // The in-flight v1 session still accepts and grades v1 submissions.
+    const v1Content = v1Activity.question.content;
+    if (v1Content.kind !== "MCQ_SINGLE") {
+      throw new Error("fixture expects MCQ_SINGLE");
+    }
     const result = await submitResponse(
       v1Session.sessionId,
       learner.anonymousKey,
@@ -67,7 +76,7 @@ describe("republish and versioning", () => {
         idempotencyKey: crypto.randomUUID(),
         activityNodeId: v1Activity.id,
         questionVersionId: v1Activity.question.questionVersionId,
-        selectedOptionId: v1Activity.question.correctOptionId,
+        answer: { selectedOptionId: v1Content.correctOptionId },
       },
     );
     expect(result.isCorrect).toBe(true);
@@ -106,12 +115,16 @@ describe("republish and versioning", () => {
       learnerId: learner.id,
     });
 
+    const activityContent = activity.question.content;
+    if (activityContent.kind !== "MCQ_SINGLE") {
+      throw new Error("fixture expects MCQ_SINGLE");
+    }
     await expect(
       submitResponse(session.sessionId, learner.anonymousKey, {
         idempotencyKey: crypto.randomUUID(),
         activityNodeId: activity.id,
         questionVersionId: "stale-version-id",
-        selectedOptionId: activity.question.correctOptionId,
+        answer: { selectedOptionId: activityContent.correctOptionId },
       }),
     ).rejects.toMatchObject({ code: "VERSION_MISMATCH" });
   });

@@ -11,6 +11,7 @@ const WRONG_OPTIONS = [
   "Diameter under 5 mm",
   "Loss of ciliated epithelium",
 ];
+const TF_STEM = "The right main bronchus is more vertical than the left.";
 
 test("creator builds and publishes a game; a learner completes it; results appear", async ({
   page,
@@ -60,6 +61,18 @@ test("creator builds and publishes a game; a learner completes it; results appea
   await expect(page.getByText(QUESTION_STEM)).toBeVisible();
   await expect(page.getByText(`Correct: ${CORRECT_OPTION}`)).toBeVisible();
 
+  // --- Adds a second question via the type picker (true/false) ---------------
+  await page.getByRole("button", { name: "Add question" }).click();
+  const tfDialog = page.getByRole("dialog");
+  await expect(tfDialog).toBeVisible();
+  await tfDialog.getByRole("combobox", { name: "Question type" }).click();
+  await page.getByRole("option", { name: "True / False" }).click();
+  await tfDialog.getByLabel("Question", { exact: true }).fill(TF_STEM);
+  // Default: "True" is the correct answer — keep it.
+  await tfDialog.getByRole("button", { name: "Add question" }).click();
+  await expect(tfDialog).toBeHidden();
+  await expect(page.getByText(TF_STEM)).toBeVisible();
+
   // --- Publishes and gets the share link -------------------------------------
   await page.getByRole("button", { name: "Publish", exact: true }).click();
   const shareLink = page.getByLabel("Share link");
@@ -89,6 +102,13 @@ test("creator builds and publishes a game; a learner completes it; results appea
   await expect(
     learnerPage.getByText("Bronchioles have no cartilage in their walls."),
   ).toBeVisible();
+  await learnerPage.getByRole("button", { name: "Next" }).click();
+
+  // Second question: true/false.
+  await expect(learnerPage.getByText(TF_STEM)).toBeVisible();
+  await learnerPage.getByRole("radio", { name: "True", exact: true }).click();
+  await learnerPage.getByRole("button", { name: "Submit answer" }).click();
+  await expect(learnerPage.getByText(/Correct!/)).toBeVisible();
   await learnerPage.getByRole("button", { name: "Finish" }).click();
 
   await expect(learnerPage.getByText("Quest complete")).toBeVisible();
@@ -101,4 +121,6 @@ test("creator builds and publishes a game; a learner completes it; results appea
   await expect(page.getByText("Playwright Learner")).toBeVisible();
   const questionRow = page.getByRole("row").filter({ hasText: QUESTION_STEM });
   await expect(questionRow).toContainText("100%");
+  const tfRow = page.getByRole("row").filter({ hasText: TF_STEM });
+  await expect(tfRow).toContainText("100%");
 });

@@ -93,9 +93,8 @@ export function compileGameDefinition(input: CompileGameInput): GameDefinition {
                 explanation: version.snapshot.explanation,
                 difficulty: version.snapshot.difficulty,
                 points: version.snapshot.points,
-                options: version.snapshot.content.options,
-                correctOptionId: version.snapshot.content.correctOptionId,
-                shuffleOptions: version.snapshot.content.shuffleOptions,
+                image: version.snapshot.image,
+                content: version.snapshot.content,
               },
             };
           }),
@@ -113,7 +112,7 @@ export function compileGameDefinition(input: CompileGameInput): GameDefinition {
   const allActivities = allQuests.flatMap((quest) => quest.activities);
 
   const definition: GameDefinition = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     game: {
       gameId: input.game.id,
       title: input.game.title,

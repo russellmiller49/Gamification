@@ -13,6 +13,7 @@ function snapshot(points: number): QuestionSnapshot {
     explanation: "Because.",
     difficulty: 2,
     points,
+    image: null,
     content: {
       kind: "MCQ_SINGLE",
       options: [

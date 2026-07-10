@@ -30,5 +30,10 @@ export default function proxy(request: NextRequest): NextResponse {
 }
 
 export const config = {
-  matcher: ["/dashboard/:path*", "/games/:path*", "/preview/:path*"],
+  matcher: [
+    "/dashboard/:path*",
+    "/games/:path*",
+    "/preview/:path*",
+    "/banks/:path*",
+  ],
 };

@@ -51,7 +51,7 @@ function flattenPlayer(payload: {
           id: string;
           question: {
             questionVersionId: string;
-            options: { id: string }[];
+            content: { kind: string; options?: { id: string }[] };
           };
         }[];
       }[];
@@ -64,8 +64,17 @@ function flattenPlayer(payload: {
     .map((a) => ({
       activityNodeId: a.id,
       questionVersionId: a.question.questionVersionId,
-      optionIds: a.question.options.map((o) => o.id),
+      optionIds: (a.question.content.options ?? []).map((o) => o.id),
     }));
+}
+
+function mcqCorrectId(question: {
+  content: { kind: string; correctOptionId?: string };
+}): string {
+  if (question.content.kind !== "MCQ_SINGLE" || !question.content.correctOptionId) {
+    throw new Error("expected MCQ_SINGLE with a correct option");
+  }
+  return question.content.correctOptionId;
 }
 
 describe("play flow", () => {
@@ -103,8 +112,11 @@ describe("play flow", () => {
         idempotencyKey: crypto.randomUUID(),
         activityNodeId: first.activityNodeId,
         questionVersionId: first.questionVersionId,
-        selectedOptionId: correctByNode.get(first.activityNodeId)!
-          .correctOptionId,
+        answer: {
+          selectedOptionId: mcqCorrectId(
+            correctByNode.get(first.activityNodeId)!,
+          ),
+        },
         responseTimeMs: 1200,
       },
     );
@@ -117,8 +129,9 @@ describe("play flow", () => {
 
     // Question 2: deliberately wrong.
     const second = activities[1]!;
-    const secondCorrect = correctByNode.get(second.activityNodeId)!
-      .correctOptionId;
+    const secondCorrect = mcqCorrectId(
+      correctByNode.get(second.activityNodeId)!,
+    );
     const wrongOption = second.optionIds.find((id) => id !== secondCorrect)!;
     const secondResult = await submitResponse(
       payload.sessionId,
@@ -127,7 +140,7 @@ describe("play flow", () => {
         idempotencyKey: crypto.randomUUID(),
         activityNodeId: second.activityNodeId,
         questionVersionId: second.questionVersionId,
-        selectedOptionId: wrongOption,
+        answer: { selectedOptionId: wrongOption },
         responseTimeMs: 800,
       },
     );
@@ -177,7 +190,7 @@ describe("play flow", () => {
       idempotencyKey: crypto.randomUUID(),
       activityNodeId: activities[0]!.activityNodeId,
       questionVersionId: activities[0]!.questionVersionId,
-      selectedOptionId: activities[0]!.optionIds[0]!,
+      answer: { selectedOptionId: activities[0]!.optionIds[0]! },
     });
 
     // "Refresh": session state returns the answered map with revealed answer.
@@ -187,9 +200,7 @@ describe("play flow", () => {
     );
     expect(state.progress.answeredCount).toBe(1);
     expect(state.progress.answered).toHaveLength(1);
-    expect(state.progress.answered[0]!.correctOptionId.length).toBeGreaterThan(
-      0,
-    );
+    expect(state.progress.answered[0]!.reveal.kind).toBe("MCQ_SINGLE");
 
     // Re-opening the game link reuses the ACTIVE session instead of forking.
     const again = await startSession({ slug, learnerId: learner.id });

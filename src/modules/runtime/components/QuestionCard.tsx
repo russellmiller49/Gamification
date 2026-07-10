@@ -1,13 +1,20 @@
 "use client";
 
+import { useState } from "react";
+
+import { RichText } from "@/components/rich-text";
 import type { ThemePreset } from "@/modules/games/themes";
+import { parseDecimal } from "@/modules/questions/drafts";
+import type { LearnerAnswer } from "@/modules/runtime/answers";
+import type { AnswerReveal } from "@/modules/runtime/grading";
 import type { PlayerQuestion } from "@/modules/runtime/player-view";
 
-export interface FeedbackData {
+export interface FeedbackView {
   isCorrect: boolean;
-  correctOptionId: string;
-  explanation: string | null;
+  correctness: number;
   pointsAwarded: number;
+  explanation: string | null;
+  reveal: AnswerReveal;
 }
 
 interface QuestionCardProps {
@@ -15,14 +22,34 @@ interface QuestionCardProps {
   questTitle: string;
   index: number;
   total: number;
-  selectedOptionId: string | null;
-  feedback: FeedbackData | null;
+  feedback: FeedbackView | null;
   submitting: boolean;
   isLast: boolean;
   theme: ThemePreset;
-  onSelect: (optionId: string) => void;
-  onSubmit: () => void;
+  onSubmit: (answer: LearnerAnswer) => void;
   onNext: () => void;
+}
+
+const CHOICE_BASE =
+  "flex w-full items-center gap-3 rounded-lg border px-4 py-3 text-left text-base outline-none transition-colors disabled:cursor-default focus-visible:ring-2 focus-visible:ring-ring";
+const CHOICE_CORRECT =
+  "border-2 border-green-600 bg-green-50 text-green-900 dark:bg-green-950 dark:text-green-100";
+const CHOICE_WRONG =
+  "border-2 border-red-600 bg-red-50 text-red-900 dark:bg-red-950 dark:text-red-100";
+const CHOICE_SELECTED = "border-2 border-foreground bg-muted";
+const CHOICE_IDLE = "hover:bg-muted";
+
+function choiceClass(state: "idle" | "selected" | "correct" | "wrong"): string {
+  switch (state) {
+    case "correct":
+      return `${CHOICE_BASE} ${CHOICE_CORRECT}`;
+    case "wrong":
+      return `${CHOICE_BASE} ${CHOICE_WRONG}`;
+    case "selected":
+      return `${CHOICE_BASE} ${CHOICE_SELECTED}`;
+    default:
+      return `${CHOICE_BASE} ${CHOICE_IDLE}`;
+  }
 }
 
 export function QuestionCard({
@@ -30,16 +57,425 @@ export function QuestionCard({
   questTitle,
   index,
   total,
-  selectedOptionId,
   feedback,
   submitting,
   isLast,
   theme,
-  onSelect,
   onSubmit,
   onNext,
 }: QuestionCardProps) {
+  const content = question.content;
   const answered = feedback !== null;
+
+  const [single, setSingle] = useState<string | null>(null);
+  const [multi, setMulti] = useState<string[]>([]);
+  const [boolValue, setBoolValue] = useState<boolean | null>(null);
+  const [numericText, setNumericText] = useState("");
+  const [shortText, setShortText] = useState("");
+  const [ordered, setOrdered] = useState<string[]>(() =>
+    content.kind === "ORDERING" ? content.items.map((item) => item.id) : [],
+  );
+  const [matches, setMatches] = useState<Record<string, string>>({});
+
+  function buildAnswer(): LearnerAnswer | null {
+    switch (content.kind) {
+      case "MCQ_SINGLE":
+        return single ? { selectedOptionId: single } : null;
+      case "MCQ_MULTI":
+        return multi.length > 0 ? { selectedOptionIds: multi } : null;
+      case "TRUE_FALSE":
+        return boolValue === null ? null : { value: boolValue };
+      case "NUMERIC": {
+        const value = parseDecimal(numericText);
+        return Number.isFinite(value) ? { value } : null;
+      }
+      case "SHORT_TEXT":
+        return shortText.trim().length > 0 ? { text: shortText } : null;
+      case "ORDERING":
+        return { orderedIds: ordered };
+      case "MATCHING":
+        return content.lefts.every((left) => matches[left.id])
+          ? { matches }
+          : null;
+    }
+  }
+
+  const draftAnswer = buildAnswer();
+
+  function moveOrdered(position: number, delta: number) {
+    const target = position + delta;
+    if (target < 0 || target >= ordered.length) {
+      return;
+    }
+    const next = [...ordered];
+    const [id] = next.splice(position, 1);
+    next.splice(target, 0, id!);
+    setOrdered(next);
+  }
+
+  function renderBody() {
+    switch (content.kind) {
+      case "MCQ_SINGLE": {
+        const reveal =
+          feedback?.reveal.kind === "MCQ_SINGLE" ? feedback.reveal : null;
+        return (
+          <div role="radiogroup" aria-label="Answer options" className="space-y-2">
+            {content.options.map((option) => {
+              const isSelected = option.id === single;
+              let state: "idle" | "selected" | "correct" | "wrong" = isSelected
+                ? "selected"
+                : "idle";
+              if (reveal) {
+                if (option.id === reveal.correctOptionId) {
+                  state = "correct";
+                } else if (isSelected) {
+                  state = "wrong";
+                } else {
+                  state = "idle";
+                }
+              }
+              return (
+                <button
+                  key={option.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={isSelected}
+                  disabled={answered || submitting}
+                  onClick={() => setSingle(option.id)}
+                  className={choiceClass(state)}
+                >
+                  <span className="flex-1">{option.text}</span>
+                  {state === "correct" ? <span aria-hidden>✓</span> : null}
+                  {state === "wrong" ? <span aria-hidden>✕</span> : null}
+                </button>
+              );
+            })}
+          </div>
+        );
+      }
+
+      case "MCQ_MULTI": {
+        const reveal =
+          feedback?.reveal.kind === "MCQ_MULTI" ? feedback.reveal : null;
+        return (
+          <div className="space-y-2">
+            <p className="text-sm text-muted-foreground">Select all that apply.</p>
+            {content.options.map((option) => {
+              const isSelected = multi.includes(option.id);
+              let state: "idle" | "selected" | "correct" | "wrong" = isSelected
+                ? "selected"
+                : "idle";
+              if (reveal) {
+                if (reveal.correctOptionIds.includes(option.id)) {
+                  state = "correct";
+                } else if (isSelected) {
+                  state = "wrong";
+                } else {
+                  state = "idle";
+                }
+              }
+              return (
+                <button
+                  key={option.id}
+                  type="button"
+                  role="checkbox"
+                  aria-checked={isSelected}
+                  disabled={answered || submitting}
+                  onClick={() =>
+                    setMulti((previous) =>
+                      previous.includes(option.id)
+                        ? previous.filter((id) => id !== option.id)
+                        : [...previous, option.id],
+                    )
+                  }
+                  className={choiceClass(state)}
+                >
+                  <span
+                    aria-hidden
+                    className="flex size-5 items-center justify-center rounded border text-xs"
+                  >
+                    {isSelected ? "✓" : ""}
+                  </span>
+                  <span className="flex-1">{option.text}</span>
+                </button>
+              );
+            })}
+          </div>
+        );
+      }
+
+      case "TRUE_FALSE": {
+        const reveal =
+          feedback?.reveal.kind === "TRUE_FALSE" ? feedback.reveal : null;
+        const items: { value: boolean; label: string }[] = [
+          { value: true, label: content.trueLabel },
+          { value: false, label: content.falseLabel },
+        ];
+        return (
+          <div
+            role="radiogroup"
+            aria-label="Answer"
+            className="grid gap-2 sm:grid-cols-2"
+          >
+            {items.map((item) => {
+              const isSelected = boolValue === item.value;
+              let state: "idle" | "selected" | "correct" | "wrong" = isSelected
+                ? "selected"
+                : "idle";
+              if (reveal) {
+                if (item.value === reveal.correctValue) {
+                  state = "correct";
+                } else if (isSelected) {
+                  state = "wrong";
+                }
+              }
+              return (
+                <button
+                  key={String(item.value)}
+                  type="button"
+                  role="radio"
+                  aria-checked={isSelected}
+                  disabled={answered || submitting}
+                  onClick={() => setBoolValue(item.value)}
+                  className={`${choiceClass(state)} justify-center text-lg font-medium`}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
+          </div>
+        );
+      }
+
+      case "NUMERIC":
+        return (
+          <div className="flex items-center gap-2">
+            <label htmlFor="numeric-answer" className="sr-only">
+              Your answer
+            </label>
+            <input
+              id="numeric-answer"
+              inputMode="decimal"
+              autoComplete="off"
+              disabled={answered || submitting}
+              value={numericText}
+              onChange={(event) => setNumericText(event.target.value)}
+              placeholder="Enter a number"
+              className="h-11 w-full max-w-xs rounded-md border bg-background px-3 text-base outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            />
+            {content.unitLabel ? (
+              <span className="text-sm text-muted-foreground">
+                {content.unitLabel}
+              </span>
+            ) : null}
+          </div>
+        );
+
+      case "SHORT_TEXT":
+        return (
+          <div>
+            <label htmlFor="text-answer" className="sr-only">
+              Your answer
+            </label>
+            <input
+              id="text-answer"
+              autoComplete="off"
+              disabled={answered || submitting}
+              value={shortText}
+              onChange={(event) => setShortText(event.target.value)}
+              placeholder="Type your answer"
+              className="h-11 w-full rounded-md border bg-background px-3 text-base outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            />
+          </div>
+        );
+
+      case "ORDERING": {
+        const reveal =
+          feedback?.reveal.kind === "ORDERING" ? feedback.reveal : null;
+        const textById = new Map(
+          content.items.map((item) => [item.id, item.text]),
+        );
+        return (
+          <div className="space-y-2">
+            <p className="text-sm text-muted-foreground">
+              Arrange the items into the correct order.
+            </p>
+            <ol className="space-y-2">
+              {ordered.map((id, position) => {
+                const correctHere = reveal
+                  ? reveal.correctOrder[position]?.id === id
+                  : null;
+                return (
+                  <li
+                    key={id}
+                    className={`flex items-center gap-2 rounded-lg border px-3 py-2 ${
+                      correctHere === true
+                        ? CHOICE_CORRECT
+                        : correctHere === false
+                          ? CHOICE_WRONG
+                          : ""
+                    }`}
+                  >
+                    <span className="w-6 text-right text-sm text-muted-foreground">
+                      {position + 1}.
+                    </span>
+                    <span className="flex-1">{textById.get(id)}</span>
+                    {!answered ? (
+                      <>
+                        <button
+                          type="button"
+                          aria-label={`Move "${textById.get(id)}" up`}
+                          disabled={position === 0 || submitting}
+                          onClick={() => moveOrdered(position, -1)}
+                          className="rounded border px-2 py-1 text-sm hover:bg-muted disabled:opacity-40"
+                        >
+                          ↑
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Move "${textById.get(id)}" down`}
+                          disabled={position === ordered.length - 1 || submitting}
+                          onClick={() => moveOrdered(position, 1)}
+                          className="rounded border px-2 py-1 text-sm hover:bg-muted disabled:opacity-40"
+                        >
+                          ↓
+                        </button>
+                      </>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ol>
+          </div>
+        );
+      }
+
+      case "MATCHING": {
+        const reveal =
+          feedback?.reveal.kind === "MATCHING" ? feedback.reveal : null;
+        const rightText = new Map(
+          content.rights.map((right) => [right.id, right.text]),
+        );
+        const chosenElsewhere = (leftId: string) =>
+          new Set(
+            Object.entries(matches)
+              .filter(([key]) => key !== leftId)
+              .map(([, value]) => value),
+          );
+        return (
+          <div className="space-y-2">
+            <p className="text-sm text-muted-foreground">
+              Match each item with its partner.
+            </p>
+            {content.lefts.map((left) => {
+              const chosen = matches[left.id] ?? "";
+              const correctRightId = reveal
+                ? (reveal.correctMatches.find((m) => m.leftId === left.id)
+                    ?.rightId ?? null)
+                : null;
+              const isRowCorrect = reveal ? chosen === correctRightId : null;
+              const taken = chosenElsewhere(left.id);
+              return (
+                <div
+                  key={left.id}
+                  className={`flex flex-col gap-1 rounded-lg border px-3 py-2 sm:flex-row sm:items-center sm:gap-3 ${
+                    isRowCorrect === true
+                      ? CHOICE_CORRECT
+                      : isRowCorrect === false
+                        ? CHOICE_WRONG
+                        : ""
+                  }`}
+                >
+                  <span className="flex-1 font-medium">{left.text}</span>
+                  {answered ? (
+                    <span className="text-sm">
+                      {chosen ? rightText.get(chosen) : "—"}
+                      {isRowCorrect === false && correctRightId ? (
+                        <span className="ml-2 opacity-80">
+                          (correct: {rightText.get(correctRightId)})
+                        </span>
+                      ) : null}
+                    </span>
+                  ) : (
+                    <select
+                      aria-label={`Match for ${left.text}`}
+                      value={chosen}
+                      disabled={submitting}
+                      onChange={(event) =>
+                        setMatches((previous) => ({
+                          ...previous,
+                          [left.id]: event.target.value,
+                        }))
+                      }
+                      className="h-9 rounded-md border bg-background px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <option value="">Choose…</option>
+                      {content.rights.map((right) => (
+                        <option
+                          key={right.id}
+                          value={right.id}
+                          disabled={taken.has(right.id)}
+                        >
+                          {right.text}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        );
+      }
+    }
+  }
+
+  function feedbackBanner() {
+    if (!feedback) {
+      return null;
+    }
+    const partial = !feedback.isCorrect && feedback.pointsAwarded > 0;
+    const tone = feedback.isCorrect
+      ? "bg-green-50 text-green-900 dark:bg-green-950 dark:text-green-100"
+      : partial
+        ? "bg-amber-50 text-amber-900 dark:bg-amber-950 dark:text-amber-100"
+        : "bg-red-50 text-red-900 dark:bg-red-950 dark:text-red-100";
+
+    const reveal = feedback.reveal;
+    let correctSummary: string | null = null;
+    if (reveal.kind === "NUMERIC") {
+      correctSummary = `Correct answer: ${reveal.correctValue}${
+        reveal.unitLabel ? ` ${reveal.unitLabel}` : ""
+      }${
+        reveal.tolerance > 0
+          ? ` (± ${reveal.tolerance}${reveal.toleranceType === "percent" ? "%" : ""})`
+          : ""
+      }`;
+    } else if (reveal.kind === "SHORT_TEXT") {
+      const shown = reveal.acceptedAnswers.slice(0, 3).join(", ");
+      correctSummary = `Accepted: ${shown}${reveal.acceptedAnswers.length > 3 ? ", …" : ""}`;
+    } else if (reveal.kind === "ORDERING" && !feedback.isCorrect) {
+      correctSummary = `Correct order: ${reveal.correctOrder
+        .map((item) => item.text)
+        .join(" → ")}`;
+    }
+
+    return (
+      <div role="status" className={`space-y-1 rounded-lg p-4 ${tone}`}>
+        <p className="font-semibold">
+          {feedback.isCorrect
+            ? `Correct! +${feedback.pointsAwarded} points`
+            : partial
+              ? `Partly right — +${feedback.pointsAwarded} points`
+              : "Not quite."}
+        </p>
+        {correctSummary ? <p className="text-sm">{correctSummary}</p> : null}
+        {feedback.explanation ? (
+          <RichText content={feedback.explanation} className="text-sm" />
+        ) : null}
+      </div>
+    );
+  }
 
   return (
     <div className="mx-auto w-full max-w-xl space-y-5 rounded-2xl border bg-background/80 p-6 shadow-sm sm:p-8">
@@ -47,74 +483,21 @@ export function QuestionCard({
         <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
           {questTitle} · Question {index + 1} of {total}
         </p>
-        <h2 className="text-xl font-semibold leading-snug">{question.stem}</h2>
-      </div>
-
-      <div role="radiogroup" aria-label="Answer options" className="space-y-2">
-        {question.options.map((option) => {
-          const isSelected = option.id === selectedOptionId;
-          const isCorrectOption =
-            answered && option.id === feedback.correctOptionId;
-          const isWrongPick =
-            answered && isSelected && !feedback.isCorrect;
-
-          let stateClass =
-            "border hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring";
-          if (isCorrectOption) {
-            stateClass =
-              "border-2 border-green-600 bg-green-50 text-green-900 dark:bg-green-950 dark:text-green-100";
-          } else if (isWrongPick) {
-            stateClass =
-              "border-2 border-red-600 bg-red-50 text-red-900 dark:bg-red-950 dark:text-red-100";
-          } else if (isSelected) {
-            stateClass = "border-2 border-foreground bg-muted";
-          }
-
-          return (
-            <button
-              key={option.id}
-              type="button"
-              role="radio"
-              aria-checked={isSelected}
-              disabled={answered || submitting}
-              onClick={() => onSelect(option.id)}
-              className={`flex w-full items-center gap-3 rounded-lg px-4 py-3 text-left text-base outline-none transition-colors disabled:cursor-default ${stateClass}`}
-            >
-              <span className="flex-1">{option.text}</span>
-              {isCorrectOption ? (
-                <span aria-hidden className="font-semibold">
-                  ✓
-                </span>
-              ) : null}
-              {isWrongPick ? (
-                <span aria-hidden className="font-semibold">
-                  ✕
-                </span>
-              ) : null}
-            </button>
-          );
-        })}
-      </div>
-
-      {answered ? (
-        <div
-          role="status"
-          className={`space-y-1 rounded-lg p-4 ${
-            feedback.isCorrect
-              ? "bg-green-50 text-green-900 dark:bg-green-950 dark:text-green-100"
-              : "bg-red-50 text-red-900 dark:bg-red-950 dark:text-red-100"
-          }`}
-        >
-          <p className="font-semibold">
-            {feedback.isCorrect
-              ? `Correct! +${feedback.pointsAwarded} points`
-              : "Not quite."}
-          </p>
-          {feedback.explanation ? (
-            <p className="text-sm">{feedback.explanation}</p>
-          ) : null}
+        <div className="text-xl font-semibold leading-snug">
+          <RichText content={question.stem} />
         </div>
-      ) : null}
+        {question.imageUrl ? (
+          // eslint-disable-next-line @next/next/no-img-element -- signed, short-lived storage URL
+          <img
+            src={question.imageUrl}
+            alt={question.imageAlt ?? ""}
+            className="mt-2 max-h-80 w-full rounded-lg border object-contain"
+          />
+        ) : null}
+      </div>
+
+      {renderBody()}
+      {feedbackBanner()}
 
       <div className="flex justify-end">
         {answered ? (
@@ -128,8 +511,13 @@ export function QuestionCard({
         ) : (
           <button
             type="button"
-            onClick={onSubmit}
-            disabled={!selectedOptionId || submitting}
+            onClick={() => {
+              const answer = buildAnswer();
+              if (answer) {
+                onSubmit(answer);
+              }
+            }}
+            disabled={!draftAnswer || submitting}
             className={`h-11 rounded-md px-6 text-base font-semibold transition-opacity focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-50 ${theme.accentClass}`}
           >
             {submitting ? "Checking…" : "Submit answer"}

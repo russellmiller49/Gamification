@@ -16,9 +16,14 @@ import { GameForm } from "@/modules/games/components/GameForm";
 import { getGameWithStructure } from "@/modules/games/service";
 import { playUrlFor, listGameVersions } from "@/modules/publishing/service";
 import { PublishPanel } from "@/modules/publishing/components/PublishPanel";
-import type { BuilderQuestion } from "@/modules/questions/components/McqQuestionForm";
+import { AddFromBankDialog } from "@/modules/questions/components/AddFromBankDialog";
+import type { EditorQuestion } from "@/modules/questions/components/QuestionEditorDialog";
 import { QuestionsPanel } from "@/modules/questions/components/QuestionsPanel";
-import { questionContentSchema } from "@/modules/questions/content-schemas";
+import {
+  questionContentSchema,
+  questionImageSchema,
+  type QuestionTypeKey,
+} from "@/modules/questions/content-schemas";
 
 export const metadata: Metadata = {
   title: "Game builder — QuestForge",
@@ -44,7 +49,7 @@ export default async function GameBuilderPage({
 
   const versions = await listGameVersions(creatorId, gameId);
 
-  const questions: BuilderQuestion[] = game.chapters
+  const questions: EditorQuestion[] = game.chapters
     .flatMap((chapter) => chapter.quests)
     .flatMap((quest) => quest.activities)
     .flatMap((activity) => {
@@ -56,15 +61,18 @@ export default async function GameBuilderPage({
       if (!content.success) {
         return [];
       }
+      const image = questionImageSchema.safeParse(question.image);
       return [
         {
           id: question.id,
+          type: question.type as QuestionTypeKey,
           stem: question.stem,
           explanation: question.explanation,
           difficulty: question.difficulty,
           points: question.points,
-          options: content.data.options,
-          correctOptionId: content.data.correctOptionId,
+          tags: question.tags,
+          image: image.success ? image.data : null,
+          content: content.data,
         },
       ];
     });
@@ -99,7 +107,11 @@ export default async function GameBuilderPage({
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_380px]">
         <div className="space-y-6">
-          <QuestionsPanel gameId={game.id} questions={questions} />
+          <QuestionsPanel
+            gameId={game.id}
+            questions={questions}
+            extraActions={<AddFromBankDialog gameId={game.id} />}
+          />
         </div>
         <div className="space-y-6">
           <PublishPanel

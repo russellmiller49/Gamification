@@ -5,7 +5,8 @@ import { toast } from "sonner";
 
 import type { ThemePreset } from "@/modules/games/themes";
 import type { GameDefinition } from "@/modules/publishing/definition";
-import { gradeMcqSingle } from "@/modules/runtime/grading";
+import type { LearnerAnswer } from "@/modules/runtime/answers";
+import { gradeAnswer } from "@/modules/runtime/grading";
 import type {
   PlayerGameView,
   PlayerQuestion,
@@ -14,7 +15,7 @@ import { toPlayerView } from "@/modules/runtime/player-view";
 import { CompletionScreen } from "@/modules/runtime/components/CompletionScreen";
 import {
   QuestionCard,
-  type FeedbackData,
+  type FeedbackView,
 } from "@/modules/runtime/components/QuestionCard";
 import { StartScreen } from "@/modules/runtime/components/StartScreen";
 
@@ -47,6 +48,8 @@ interface PlayerShellProps {
   embed?: boolean;
   /** Preview only: the full draft definition (contains answers — creator page). */
   previewDefinition?: GameDefinition;
+  /** Preview only: pre-built player view with resolved image URLs. */
+  previewView?: PlayerGameView;
 }
 
 type Phase = "loading" | "start" | "playing" | "complete";
@@ -70,6 +73,7 @@ export function PlayerShell({
   theme,
   embed = false,
   previewDefinition,
+  previewView,
 }: PlayerShellProps) {
   const storageKey = `qf:session:${slug}`;
 
@@ -78,8 +82,9 @@ export function PlayerShell({
   );
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [playerView, setPlayerView] = useState<PlayerGameView | null>(
-    mode === "preview" && previewDefinition
-      ? toPlayerView(previewDefinition, "preview")
+    mode === "preview"
+      ? (previewView ??
+        (previewDefinition ? toPlayerView(previewDefinition, "preview") : null))
       : null,
   );
   const [progress, setProgress] = useState<ProgressState>({
@@ -92,8 +97,7 @@ export function PlayerShell({
   const [answeredIds, setAnsweredIds] = useState<Set<string>>(new Set());
   const [correctCount, setCorrectCount] = useState(0);
   const [currentIndex, setCurrentIndex] = useState(0);
-  const [selectedOptionId, setSelectedOptionId] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState<FeedbackData | null>(null);
+  const [feedback, setFeedback] = useState<FeedbackView | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [starting, setStarting] = useState(false);
 
@@ -134,7 +138,6 @@ export function PlayerShell({
       );
       setCurrentIndex(firstUnanswered === -1 ? 0 : firstUnanswered);
       setFeedback(null);
-      setSelectedOptionId(null);
       idempotencyKeyRef.current = null;
       questionShownAtRef.current = Date.now();
       setPhase(payload.progress.completed ? "complete" : "playing");
@@ -190,9 +193,7 @@ export function PlayerShell({
       const response = await fetch(`/api/play/${slug}/sessions`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(
-          displayName.length > 0 ? { displayName } : {},
-        ),
+        body: JSON.stringify(displayName.length > 0 ? { displayName } : {}),
       });
       if (!response.ok) {
         toast.error("Could not start the game. Please try again.");
@@ -208,17 +209,17 @@ export function PlayerShell({
     }
   }
 
-  function recordLocalAnswer(item: PlayItem, result: FeedbackData) {
+  function recordAnswer(item: PlayItem, view: FeedbackView) {
     setAnsweredIds((previous) => new Set(previous).add(item.activityNodeId));
-    if (result.isCorrect) {
+    if (view.isCorrect) {
       setCorrectCount((count) => count + 1);
     }
-    setFeedback(result);
+    setFeedback(view);
   }
 
-  async function handleSubmit() {
+  async function handleSubmit(answer: LearnerAnswer) {
     const item = items[currentIndex];
-    if (!item || !selectedOptionId || submitting) {
+    if (!item || submitting) {
       return;
     }
 
@@ -233,8 +234,9 @@ export function PlayerShell({
       if (!node) {
         return;
       }
-      const grade = gradeMcqSingle(node.question, selectedOptionId);
+      const grade = gradeAnswer(node.question.content, answer, node.question.points);
       if (!grade.valid) {
+        toast.error(grade.reason);
         return;
       }
       const answeredCount = progress.answeredCount + 1;
@@ -244,11 +246,12 @@ export function PlayerShell({
         answeredCount,
         completed: answeredCount >= previous.totalActivities,
       }));
-      recordLocalAnswer(item, {
+      recordAnswer(item, {
         isCorrect: grade.isCorrect,
-        correctOptionId: node.question.correctOptionId,
-        explanation: node.question.explanation,
+        correctness: grade.correctness,
         pointsAwarded: grade.pointsAwarded,
+        explanation: node.question.explanation,
+        reveal: grade.reveal,
       });
       return;
     }
@@ -268,7 +271,7 @@ export function PlayerShell({
           idempotencyKey: idempotencyKeyRef.current,
           activityNodeId: item.activityNodeId,
           questionVersionId: item.question.questionVersionId,
-          selectedOptionId,
+          answer,
           responseTimeMs: Math.max(1, Date.now() - shownAt),
         }),
       });
@@ -286,6 +289,8 @@ export function PlayerShell({
           if (stateResponse.ok) {
             applySessionPayload(await stateResponse.json());
           }
+        } else if (code === "UNPROCESSABLE") {
+          toast.error(body?.error?.message ?? "That answer wasn't valid.");
         } else {
           toast.error("Could not save your answer. Please try again.");
         }
@@ -294,11 +299,12 @@ export function PlayerShell({
 
       const result = await response.json();
       setProgress(result.progress);
-      recordLocalAnswer(item, {
+      recordAnswer(item, {
         isCorrect: result.isCorrect,
-        correctOptionId: result.correctOptionId,
-        explanation: result.explanation,
+        correctness: result.correctness,
         pointsAwarded: result.pointsAwarded,
+        explanation: result.explanation,
+        reveal: result.reveal,
       });
     } catch {
       // Keep the same idempotency key — retrying is safe.
@@ -310,7 +316,6 @@ export function PlayerShell({
 
   function handleNext() {
     setFeedback(null);
-    setSelectedOptionId(null);
     idempotencyKeyRef.current = null;
     questionShownAtRef.current = Date.now();
 
@@ -341,7 +346,6 @@ export function PlayerShell({
     setCorrectCount(0);
     setCurrentIndex(0);
     setFeedback(null);
-    setSelectedOptionId(null);
     setProgress({
       score: 0,
       xpEarned: 0,
@@ -415,20 +419,15 @@ export function PlayerShell({
 
         {phase === "playing" && currentItem ? (
           <QuestionCard
+            key={currentItem.activityNodeId}
             question={currentItem.question}
             questTitle={currentItem.questTitle}
             index={currentIndex}
             total={items.length}
-            selectedOptionId={selectedOptionId}
             feedback={feedback}
             submitting={submitting}
             isLast={progress.answeredCount >= progress.totalActivities}
             theme={theme}
-            onSelect={(optionId) => {
-              if (!feedback) {
-                setSelectedOptionId(optionId);
-              }
-            }}
             onSubmit={handleSubmit}
             onNext={handleNext}
           />

@@ -93,12 +93,12 @@ export async function getGameResultsSummary(
       }
       const snapshot = questionSnapshotSchema.safeParse(version.snapshot);
       const stem = snapshot.success ? snapshot.data.stem : "(unavailable)";
-      const optionText = new Map(
-        snapshot.success
-          ? snapshot.data.content.options.map((option) => [
-              option.id,
-              option.text,
-            ])
+      // Distractor text lookup only applies to single-choice questions —
+      // selectedOptionId is denormalized for MCQ_SINGLE only.
+      const content = snapshot.success ? snapshot.data.content : null;
+      const optionText = new Map<string, string>(
+        content && content.kind === "MCQ_SINGLE"
+          ? content.options.map((option) => [option.id, option.text])
           : [],
       );
 

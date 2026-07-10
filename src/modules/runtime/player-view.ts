@@ -1,20 +1,48 @@
+import type { GameDefinition } from "@/modules/publishing/definition";
 import type {
-  GameDefinition,
+  CompiledQuestion,
 } from "@/modules/publishing/definition";
+import type { QuestionTypeKey } from "@/modules/questions/content-schemas";
 
 /**
  * The ONLY game shape ever serialized to a learner's browser. Derived from
- * GameDefinition with grading data (correctOptionId, explanation) stripped.
+ * GameDefinition with all grading data stripped:
+ * - choice types lose correctOptionId(s)
+ * - true/false loses correctValue, numeric loses value/tolerance
+ * - short text loses acceptedAnswers
+ * - ordering ships items SHUFFLED (stored order is the answer)
+ * - matching ships lefts in authored order and rights shuffled, with
+ *   independent ids so the pairing can't be read from the payload
  */
+
+export interface PlayerOption {
+  id: string;
+  text: string;
+}
+
+export type PlayerQuestionContent =
+  | { kind: "MCQ_SINGLE"; options: PlayerOption[] }
+  | { kind: "MCQ_MULTI"; options: PlayerOption[] }
+  | { kind: "TRUE_FALSE"; trueLabel: string; falseLabel: string }
+  | { kind: "NUMERIC"; unitLabel: string }
+  | { kind: "SHORT_TEXT" }
+  | { kind: "ORDERING"; items: PlayerOption[] }
+  | { kind: "MATCHING"; lefts: PlayerOption[]; rights: PlayerOption[] };
+
 export interface PlayerQuestion {
   questionId: string;
   questionVersionId: string;
   versionNumber: number;
-  type: "MCQ_SINGLE";
+  type: QuestionTypeKey;
   stem: string;
   difficulty: number;
   points: number;
-  options: { id: string; text: string }[];
+  /** Resolved to a signed URL by the runtime service when an image exists. */
+  imageUrl: string | null;
+  imageAlt: string | null;
+  /** Set by the media resolver; used to key resolution. */
+  imageAssetId: string | null;
+  content: PlayerQuestionContent;
 }
 
 export interface PlayerActivity {
@@ -48,8 +76,8 @@ export interface PlayerGameView {
 }
 
 /**
- * Deterministic per-session option order: the same session always sees the
- * same shuffle (stable across refreshes), while different sessions differ.
+ * Deterministic per-session shuffling: the same session always sees the same
+ * order (stable across refreshes) while different sessions differ.
  */
 function seededShuffle<T>(items: T[], seedText: string): T[] {
   let seed = 2166136261;
@@ -75,6 +103,80 @@ function seededShuffle<T>(items: T[], seedText: string): T[] {
   return result;
 }
 
+/**
+ * Shuffle that never returns the input order (which, for ordering/matching,
+ * IS the answer). Falls back to a rotation when the shuffle lands on the
+ * identity permutation.
+ */
+function shuffleAvoidingIdentity<T extends { id: string }>(
+  items: T[],
+  seedText: string,
+): T[] {
+  const shuffled = seededShuffle(items, seedText);
+  const isIdentity = shuffled.every((item, index) => item.id === items[index]!.id);
+  if (isIdentity && items.length > 1) {
+    return [...shuffled.slice(1), shuffled[0]!];
+  }
+  return shuffled;
+}
+
+function projectContent(
+  question: CompiledQuestion,
+  seed: string,
+): PlayerQuestionContent {
+  const content = question.content;
+  switch (content.kind) {
+    case "MCQ_SINGLE": {
+      const options = content.options.map(({ id, text }) => ({ id, text }));
+      return {
+        kind: "MCQ_SINGLE",
+        options: content.shuffleOptions
+          ? seededShuffle(options, seed)
+          : options,
+      };
+    }
+    case "MCQ_MULTI": {
+      const options = content.options.map(({ id, text }) => ({ id, text }));
+      return {
+        kind: "MCQ_MULTI",
+        options: content.shuffleOptions
+          ? seededShuffle(options, seed)
+          : options,
+      };
+    }
+    case "TRUE_FALSE":
+      return {
+        kind: "TRUE_FALSE",
+        trueLabel: content.trueLabel,
+        falseLabel: content.falseLabel,
+      };
+    case "NUMERIC":
+      return { kind: "NUMERIC", unitLabel: content.unitLabel };
+    case "SHORT_TEXT":
+      return { kind: "SHORT_TEXT" };
+    case "ORDERING":
+      return {
+        kind: "ORDERING",
+        items: shuffleAvoidingIdentity(
+          content.items.map(({ id, text }) => ({ id, text })),
+          seed,
+        ),
+      };
+    case "MATCHING":
+      return {
+        kind: "MATCHING",
+        lefts: content.pairs.map((pair) => ({
+          id: pair.leftId,
+          text: pair.left,
+        })),
+        rights: shuffleAvoidingIdentity(
+          content.pairs.map((pair) => ({ id: pair.rightId, text: pair.right })),
+          seed,
+        ),
+      };
+  }
+}
+
 export function toPlayerView(
   definition: GameDefinition,
   shuffleSeed: string,
@@ -93,30 +195,27 @@ export function toPlayerView(
         description: quest.description,
         order: quest.order,
         xpReward: quest.xpReward,
-        activities: quest.activities.map((activity) => {
-          const { question } = activity;
-          const options = question.options.map((option) => ({
-            id: option.id,
-            text: option.text,
-          }));
-          return {
-            id: activity.id,
-            type: activity.type,
-            order: activity.order,
-            question: {
-              questionId: question.questionId,
-              questionVersionId: question.questionVersionId,
-              versionNumber: question.versionNumber,
-              type: question.type,
-              stem: question.stem,
-              difficulty: question.difficulty,
-              points: question.points,
-              options: question.shuffleOptions
-                ? seededShuffle(options, `${shuffleSeed}:${activity.id}`)
-                : options,
-            },
-          };
-        }),
+        activities: quest.activities.map((activity) => ({
+          id: activity.id,
+          type: activity.type,
+          order: activity.order,
+          question: {
+            questionId: activity.question.questionId,
+            questionVersionId: activity.question.questionVersionId,
+            versionNumber: activity.question.versionNumber,
+            type: activity.question.type,
+            stem: activity.question.stem,
+            difficulty: activity.question.difficulty,
+            points: activity.question.points,
+            imageUrl: null,
+            imageAlt: activity.question.image?.altText ?? null,
+            imageAssetId: activity.question.image?.assetId ?? null,
+            content: projectContent(
+              activity.question,
+              `${shuffleSeed}:${activity.id}`,
+            ),
+          },
+        })),
       })),
     })),
   };

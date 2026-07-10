@@ -13,6 +13,7 @@ import {
   mcqSingleContentSchema,
   type McqSingleContent,
 } from "../src/modules/questions/content-schemas";
+import type { AuthorContent } from "../src/modules/questions/schemas";
 
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) {
@@ -165,6 +166,149 @@ async function main(): Promise<void> {
       }
     });
     console.log("Seeded demo draft game: Number Explorers");
+  }
+
+  // Multi-type science showcase — created and PUBLISHED once via the real
+  // services, so a fresh install has a playable game with every type.
+  const existingScience = await prisma.game.findFirst({
+    where: { creatorId: creator.id, title: "Orbit Lab" },
+  });
+  if (!existingScience) {
+    const { createGame } = await import("../src/modules/games/service");
+    const { createQuestion } = await import("../src/modules/questions/service");
+    const { publishGame } = await import("../src/modules/publishing/service");
+
+    const game = await createGame(creator.id, {
+      title: "Orbit Lab",
+      subject: "General science",
+      audience: "Curious minds",
+      description:
+        "A space-themed tour of every question type QuestForge supports.",
+      themeKey: "deep-space",
+    });
+
+    const questions: {
+      stem: string;
+      explanation: string;
+      points: number;
+      typePayload: AuthorContent;
+    }[] = [
+      {
+        stem: "Which gas do plants absorb from the atmosphere?",
+        explanation: "Photosynthesis converts $CO_2$ and water into glucose.",
+        points: 10,
+        typePayload: {
+          kind: "MCQ_SINGLE",
+          options: [
+            { text: "Carbon dioxide" },
+            { text: "Oxygen" },
+            { text: "Nitrogen" },
+            { text: "Helium" },
+          ],
+          correctIndex: 0,
+          shuffleOptions: true,
+        },
+      },
+      {
+        stem: "Which of these are rocky planets?",
+        explanation: "Mercury, Venus, Earth, and Mars are the rocky planets.",
+        points: 10,
+        typePayload: {
+          kind: "MCQ_MULTI",
+          options: [
+            { text: "Mercury" },
+            { text: "Venus" },
+            { text: "Jupiter" },
+            { text: "Neptune" },
+          ],
+          correctIndexes: [0, 1],
+          shuffleOptions: true,
+          partialCredit: true,
+        },
+      },
+      {
+        stem: "Light travels faster than sound.",
+        explanation:
+          "Light: ~300,000 km/s. Sound in air: ~343 m/s. Hence lightning before thunder.",
+        points: 5,
+        typePayload: {
+          kind: "TRUE_FALSE",
+          correctValue: true,
+          trueLabel: "Fact",
+          falseLabel: "Myth",
+        },
+      },
+      {
+        stem: "At what temperature does water boil at sea level (in °C)?",
+        explanation: "100 °C at one standard atmosphere.",
+        points: 10,
+        typePayload: {
+          kind: "NUMERIC",
+          correctValue: 100,
+          tolerance: 1,
+          toleranceType: "absolute",
+          unitLabel: "°C",
+        },
+      },
+      {
+        stem: "What is the chemical symbol for gold?",
+        explanation: "From the Latin *aurum*.",
+        points: 5,
+        typePayload: {
+          kind: "SHORT_TEXT",
+          acceptedAnswers: ["Au"],
+          caseSensitive: false,
+        },
+      },
+      {
+        stem: "Order the inner planets from closest to farthest from the sun.",
+        explanation: "Mercury → Venus → Earth → Mars.",
+        points: 15,
+        typePayload: {
+          kind: "ORDERING",
+          items: [
+            { text: "Mercury" },
+            { text: "Venus" },
+            { text: "Earth" },
+            { text: "Mars" },
+          ],
+        },
+      },
+      {
+        stem: "Match each organ to its primary function.",
+        explanation: "",
+        points: 15,
+        typePayload: {
+          kind: "MATCHING",
+          pairs: [
+            { left: "Heart", right: "Pumps blood" },
+            { left: "Lungs", right: "Gas exchange" },
+            { left: "Kidneys", right: "Filter blood" },
+          ],
+          partialCredit: true,
+        },
+      },
+    ];
+
+    for (const question of questions) {
+      await createQuestion(creator.id, {
+        gameId: game.id,
+        stem: question.stem,
+        explanation: question.explanation,
+        difficulty: 2,
+        points: question.points,
+        tags: ["science"],
+        image: null,
+        typePayload: question.typePayload,
+      });
+    }
+
+    const published = await publishGame(creator.id, game.id);
+    if (published.ok) {
+      console.log(`Seeded and published demo game: Orbit Lab → ${published.playUrl}`);
+    } else {
+      console.warn("Orbit Lab publish failed:", published.issues);
+    }
   }
 
   console.log(`Creator account ready: ${email}`);

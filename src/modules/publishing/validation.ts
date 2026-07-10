@@ -1,4 +1,7 @@
-import { questionContentSchema } from "@/modules/questions/content-schemas";
+import {
+  questionContentSchema,
+  questionImageSchema,
+} from "@/modules/questions/content-schemas";
 import { THEMES } from "@/modules/games/themes";
 
 export interface PublishIssue {
@@ -34,6 +37,7 @@ export interface DraftGameForValidation {
           points: number;
           deletedAt: Date | null;
           content: unknown;
+          image?: unknown;
         } | null;
       }[];
     }[];
@@ -129,6 +133,16 @@ export function validateGameForPublish(
               .map((issue) => issue.message)
               .join("; ")}`,
           );
+        }
+        if (question.image !== null && question.image !== undefined) {
+          const image = questionImageSchema.safeParse(question.image);
+          if (!image.success) {
+            push(
+              `${activityPath}.question.image`,
+              "INVALID_IMAGE",
+              `"${question.stem.slice(0, 40)}": attached image needs alternative text.`,
+            );
+          }
         }
       });
     });
