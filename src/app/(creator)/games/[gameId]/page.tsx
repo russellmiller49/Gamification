@@ -1,0 +1,137 @@
+import type { Metadata } from "next";
+import { notFound as nextNotFound } from "next/navigation";
+
+import { Badge } from "@/components/ui/badge";
+import { LinkButton } from "@/components/ui/link-button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { isAppError } from "@/lib/errors";
+import { requireCreatorPage } from "@/modules/auth/guards";
+import { GameForm } from "@/modules/games/components/GameForm";
+import { getGameWithStructure } from "@/modules/games/service";
+import { playUrlFor, listGameVersions } from "@/modules/publishing/service";
+import { PublishPanel } from "@/modules/publishing/components/PublishPanel";
+import type { BuilderQuestion } from "@/modules/questions/components/McqQuestionForm";
+import { QuestionsPanel } from "@/modules/questions/components/QuestionsPanel";
+import { questionContentSchema } from "@/modules/questions/content-schemas";
+
+export const metadata: Metadata = {
+  title: "Game builder — QuestForge",
+};
+
+export default async function GameBuilderPage({
+  params,
+}: {
+  params: Promise<{ gameId: string }>;
+}) {
+  const { gameId } = await params;
+  const { creatorId } = await requireCreatorPage();
+
+  let game;
+  try {
+    game = await getGameWithStructure(creatorId, gameId);
+  } catch (error) {
+    if (isAppError(error) && error.code === "NOT_FOUND") {
+      nextNotFound();
+    }
+    throw error;
+  }
+
+  const versions = await listGameVersions(creatorId, gameId);
+
+  const questions: BuilderQuestion[] = game.chapters
+    .flatMap((chapter) => chapter.quests)
+    .flatMap((quest) => quest.activities)
+    .flatMap((activity) => {
+      const question = activity.question;
+      if (!question || question.deletedAt) {
+        return [];
+      }
+      const content = questionContentSchema.safeParse(question.content);
+      if (!content.success) {
+        return [];
+      }
+      return [
+        {
+          id: question.id,
+          stem: question.stem,
+          explanation: question.explanation,
+          difficulty: question.difficulty,
+          points: question.points,
+          options: content.data.options,
+          correctOptionId: content.data.correctOptionId,
+        },
+      ];
+    });
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="min-w-0">
+          <div className="flex items-center gap-3">
+            <h1 className="truncate text-2xl font-bold tracking-tight">
+              {game.title}
+            </h1>
+            <Badge
+              variant={game.status === "PUBLISHED" ? "default" : "secondary"}
+            >
+              {game.status.toLowerCase()}
+            </Badge>
+          </div>
+          <p className="text-sm text-muted-foreground">
+            {game.subject} · {game.audience}
+          </p>
+        </div>
+        <div className="flex gap-2">
+          <LinkButton variant="outline" href={`/preview/${game.id}`}>
+            Preview
+          </LinkButton>
+          <LinkButton variant="outline" href={`/games/${game.id}/results`}>
+            Results
+          </LinkButton>
+        </div>
+      </div>
+
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_380px]">
+        <div className="space-y-6">
+          <QuestionsPanel gameId={game.id} questions={questions} />
+        </div>
+        <div className="space-y-6">
+          <PublishPanel
+            gameId={game.id}
+            gameTitle={game.title}
+            status={game.status}
+            playUrl={playUrlFor(game.slug)}
+            versions={versions}
+          />
+          <Card>
+            <CardHeader>
+              <CardTitle>Game settings</CardTitle>
+              <CardDescription>
+                Title, subject, audience, and theme.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <GameForm
+                mode="edit"
+                gameId={game.id}
+                defaultValues={{
+                  title: game.title,
+                  subject: game.subject,
+                  audience: game.audience,
+                  description: game.description,
+                  themeKey: game.themeKey,
+                }}
+              />
+            </CardContent>
+          </Card>
+        </div>
+      </div>
+    </div>
+  );
+}

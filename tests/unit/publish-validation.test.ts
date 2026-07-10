@@ -1,0 +1,127 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  validateGameForPublish,
+  type DraftGameForValidation,
+} from "@/modules/publishing/validation";
+
+function validDraft(): DraftGameForValidation {
+  return {
+    title: "Test Game",
+    subject: "Testing",
+    audience: "Developers",
+    themeKey: "classic",
+    chapters: [
+      {
+        id: "ch1",
+        title: "Chapter 1",
+        quests: [
+          {
+            id: "q1",
+            title: "Quest 1",
+            activities: [
+              {
+                id: "act1",
+                type: "QUESTION",
+                question: {
+                  id: "question1",
+                  type: "MCQ_SINGLE",
+                  stem: "What is 2 + 2?",
+                  difficulty: 1,
+                  points: 10,
+                  deletedAt: null,
+                  content: {
+                    kind: "MCQ_SINGLE",
+                    options: [
+                      { id: "a", text: "4" },
+                      { id: "b", text: "5" },
+                    ],
+                    correctOptionId: "a",
+                    shuffleOptions: true,
+                  },
+                },
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+}
+
+const codes = (draft: DraftGameForValidation) =>
+  validateGameForPublish(draft).map((issue) => issue.code);
+
+describe("validateGameForPublish", () => {
+  it("passes a complete draft", () => {
+    expect(validateGameForPublish(validDraft())).toEqual([]);
+  });
+
+  it("flags a missing title", () => {
+    const draft = validDraft();
+    draft.title = "   ";
+    expect(codes(draft)).toContain("MISSING_TITLE");
+  });
+
+  it("flags an unknown theme", () => {
+    const draft = validDraft();
+    draft.themeKey = "not-a-theme";
+    expect(codes(draft)).toContain("UNKNOWN_THEME");
+  });
+
+  it("flags a game with no chapters", () => {
+    const draft = validDraft();
+    draft.chapters = [];
+    expect(codes(draft)).toEqual(
+      expect.arrayContaining(["NO_CHAPTERS", "NO_QUESTIONS"]),
+    );
+  });
+
+  it("flags a chapter with no quests", () => {
+    const draft = validDraft();
+    draft.chapters[0]!.quests = [];
+    expect(codes(draft)).toContain("EMPTY_CHAPTER");
+  });
+
+  it("flags a quest with no activities", () => {
+    const draft = validDraft();
+    draft.chapters[0]!.quests[0]!.activities = [];
+    expect(codes(draft)).toEqual(
+      expect.arrayContaining(["EMPTY_QUEST", "NO_QUESTIONS"]),
+    );
+  });
+
+  it("flags an activity whose question was deleted", () => {
+    const draft = validDraft();
+    draft.chapters[0]!.quests[0]!.activities[0]!.question!.deletedAt =
+      new Date();
+    expect(codes(draft)).toContain("MISSING_QUESTION");
+  });
+
+  it("flags a question with an empty stem", () => {
+    const draft = validDraft();
+    draft.chapters[0]!.quests[0]!.activities[0]!.question!.stem = " ";
+    expect(codes(draft)).toContain("EMPTY_STEM");
+  });
+
+  it("flags invalid content (correct option missing)", () => {
+    const draft = validDraft();
+    const question = draft.chapters[0]!.quests[0]!.activities[0]!.question!;
+    question.content = {
+      kind: "MCQ_SINGLE",
+      options: [
+        { id: "a", text: "4" },
+        { id: "b", text: "5" },
+      ],
+      correctOptionId: "zzz",
+      shuffleOptions: true,
+    };
+    expect(codes(draft)).toContain("INVALID_CONTENT");
+  });
+
+  it("flags non-positive points", () => {
+    const draft = validDraft();
+    draft.chapters[0]!.quests[0]!.activities[0]!.question!.points = 0;
+    expect(codes(draft)).toContain("INVALID_POINTS");
+  });
+});

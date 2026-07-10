@@ -1,36 +1,132 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# QuestForge
 
-## Getting Started
+A web platform for building and publishing browser-based educational games — for **any** subject: mathematics, science, medicine, history, language learning, test preparation, professional and continuing education. A single creator authors questions inside a game structure (chapters → quests → activities), publishes immutable game versions, and shares them with learners through a hosted link or an iframe embed. Learners play anonymously in the browser; the creator reviews results per question and per session.
 
-First, run the development server:
+> **Status:** Phase 1 vertical slice — the complete create → publish → play → results loop works end-to-end and is covered by unit, integration, and e2e tests. See [Roadmap](#roadmap) for what comes next. "QuestForge" is a working title; branding is a single string swap.
+
+## Quickstart
+
+Prerequisites: **Node 20+**, **pnpm 9+**, **Docker** (with Compose).
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+# 1. Environment
+cp .env.example .env
+# Edit .env: set AUTH_SECRET (openssl rand -base64 32) and SEED_CREATOR_PASSWORD
+
+# 2. Infrastructure (Postgres 17, MinIO, Mailpit — all with healthchecks)
+docker compose up -d --wait
+
+# 3. Install, migrate, seed
+pnpm install
+pnpm db:migrate     # applies migrations (dev mode)
+pnpm db:seed        # creator account + demo draft game
+
+# 4. Run
+pnpm dev            # http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Sign in with `SEED_CREATOR_EMAIL` / `SEED_CREATOR_PASSWORD` from your `.env` (defaults: `creator@questforge.dev`; if you left the password empty, the seed printed a generated one).
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+### The five-minute tour
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+1. **Dashboard** → *New game* → title, subject, audience, theme.
+2. In the builder, *Add question* → single-answer multiple choice with options, correct answer, explanation, difficulty, points.
+3. *Preview* plays the draft exactly as a learner will see it (responses aren't saved).
+4. *Publish* → validation runs, an immutable version is compiled, and you get a **share link** plus an **iframe embed code**.
+5. Open the share link in a private window: enter a display name, play, see feedback and the completion screen.
+6. Back in the builder: *Results* shows sessions, completion rate, per-question correct rates, and the most common wrong answer.
+7. Edit anything — the live game is untouched until you *Publish new version*. Roll back to any earlier version from the publish panel.
 
-## Learn More
+## Commands
 
-To learn more about Next.js, take a look at the following resources:
+| Command | What it does |
+|---|---|
+| `pnpm dev` | Dev server on :3000 |
+| `pnpm build` / `pnpm start` | Production build / serve |
+| `pnpm lint` / `pnpm typecheck` | ESLint / `tsc --noEmit` (strict, `noUncheckedIndexedAccess`) |
+| `pnpm db:migrate` | Create/apply migrations (development) |
+| `pnpm db:deploy` | Apply migrations (production/CI) |
+| `pnpm db:seed` | Seed creator + demo game (idempotent) |
+| `pnpm db:studio` | Prisma Studio |
+| `pnpm test` | Unit tests (Vitest, no DB) |
+| `pnpm test:int` | Integration tests (Vitest against `questforge_test` DB) |
+| `pnpm test:e2e` | Playwright: full creator→learner→results loop against a production build |
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Architecture
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+**Stack:** Next.js 16 (App Router) · React 19 · TypeScript strict · PostgreSQL 17 + Prisma 7 (driver adapter) · Auth.js v5 (credentials, JWT sessions, argon2id) · Tailwind v4 + shadcn/ui (Base UI) · Zod 4 · React Hook Form · Vitest 4 · Playwright.
 
-## Deploy on Vercel
+```
+src/
+  modules/
+    auth/         Creator sign-in, argon2id hashing, requireCreator() guards
+    games/        Game CRUD, structure (chapters/quests/activities), themes
+    questions/    Question content schemas (Zod discriminated union), authoring
+    publishing/   Publish validation → snapshot compiler → immutable GameVersions
+    runtime/      Learner sessions, player-safe projection, grading, REST API
+    analytics/    Per-game and per-question result aggregation
+    media/        S3/MinIO client (provisioned; UI arrives in Phase 2)
+  lib/            prisma singleton, env validation, errors, slug/hash/id utils
+  app/            Thin routes: (auth) login · (creator) dashboard/builder/results
+                  · (play) /play/[slug] + /preview/[gameId] · /api/play/* + health
+```
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+### Load-bearing decisions
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- **Publish = compile an immutable snapshot.** Publishing validates the draft, then compiles structure + questions into a self-contained JSON `GameDefinition` stored on a `GameVersion` row. The learner runtime reads **only** snapshots — never draft tables. This yields edit-without-touching-live, instant rollback, and a future static-export format for free.
+- **Responses pin the exact question version.** Question edits cut a new `QuestionVersion` (content-hash-gated, so no-op republish reuses versions); every `QuestionResponse` references the version the learner actually saw. Analytics stay truthful across edits.
+- **The browser never receives answers.** The runtime serializes a `PlayerGameView` projection with `correctOptionId`/explanations stripped; grading is server-side only. A unit test greps serialized output as insurance.
+- **Creator writes via Server Actions; learner runtime via REST.** Actions are Zod-validated and call `requireCreator()` individually (the route proxy is a UX-only cookie check — never authorization). The runtime API is plain HTTP so embeds and anonymous contexts work.
+- **Idempotent submissions.** Client-generated UUID per attempt; DB unique constraints `(sessionId, idempotencyKey)` and `(sessionId, activityNodeId)`; insert-then-catch (never check-then-insert), so retries and double-clicks can't double-score. Verified under concurrency in integration tests.
+- **Subject-agnostic by construction.** Subject/audience are free text; themes and terminology (what XP is called, etc.) are per-game presets in a code-side registry — adding one never needs a migration.
+
+### Learner data flow
+
+```
+POST /api/play/[slug]/sessions          start (anonymous learner cookie, display name)
+GET  /api/play/sessions/[id]            resume state after refresh
+POST /api/play/sessions/[id]/responses  idempotent answer submission (transaction:
+                                        response insert → score/xp/progress → completion)
+```
+
+Anonymous learners get a long-lived `qf_learner` cookie for continuity; inside third-party iframes (where cookies may be blocked) possession of the unguessable session id carries the session instead.
+
+## Testing
+
+- **Unit** (`tests/unit`): grading, publish validation, snapshot compiler determinism, content schemas, player-view answer-leak check, slug/hash utilities. No DB.
+- **Integration** (`tests/integration`): real Postgres (`questforge_test`, created by `docker/postgres-init.sql`). Publish flow, full play flow with scoring/XP/completion/analytics, idempotency (replay, conflict, concurrent duplicates), republish versioning + rollback, authorization denials. Serial, truncate-between-tests.
+- **E2E** (`tests/e2e`): Playwright drives a production build through the entire loop — sign in, create game, author a question, publish, play the share link in a fresh anonymous browser context, verify feedback/completion, verify creator results.
+
+CI shape: `docker compose up -d --wait` → `pnpm db:deploy` → `pnpm lint && pnpm typecheck && pnpm test && pnpm test:int && pnpm test:e2e`.
+
+## Deployment
+
+The app is a standard Next.js server: any Docker-capable host (or Node host) + PostgreSQL. No vendor lock-in.
+
+1. Provision PostgreSQL and (from Phase 2) S3-compatible storage.
+2. Set env vars from `.env.example` (`DATABASE_URL`, `AUTH_SECRET`, `APP_URL` = your public URL).
+3. `pnpm build`, run `pnpm db:deploy` on release, serve with `pnpm start`.
+4. Health check: `GET /api/health` (verifies DB connectivity).
+5. Back up Postgres (e.g. `pg_dump`) — all game content, versions, and responses live there. Media (Phase 2+) lives in object storage.
+
+## Security notes
+
+- argon2id password hashing (OWASP parameters); JWT sessions via Auth.js v5.
+- Authorization is enforced in services (`requireCreator()` + per-row ownership checks), not middleware; the proxy is navigation UX only.
+- All inputs are Zod-validated at every boundary (actions, REST, JSONB reads).
+- Correct answers and explanations never leave the server before grading.
+- Reward/score writes are transactional and idempotent by DB constraint.
+- Audit log records creator actions (create/update/publish/rollback/delete).
+
+## Known limitations (deliberate, per phase plan)
+
+- One question type (single-answer MCQ); banks exist but have no dedicated UI yet.
+- Anonymous learners only — access codes, learner accounts, cohorts arrive in Phase 7 (schema already accommodates them).
+- No media uploads yet (MinIO provisioned, unused). No email verification/reset yet (Mailpit provisioned; seeded creator is pre-verified).
+- Chapters/quests are implicit (one default each); the outline editor with drag-and-drop is Phase 3.
+- No rate limiting yet (Phase 9). Embed allowed-domain enforcement is Phase 5 (the embed code works today).
+- Session cookies don't slide (30-day absolute expiry) — acceptable single-creator tradeoff.
+
+## Roadmap
+
+P2 question types + banks UI + import/export + rich text/LaTeX + images → P3 encounter engine + outline editor → P4 theme/map editors, XP/achievements config, focus mode → P5 embed hardening, access protection, static export → P6 video/audio + timestamped questions + hotspots → P7 cohorts, learner accounts, full analytics, certificates → P8 AI-assisted authoring (optional, human-reviewed) → P9 accessibility/security/performance hardening.

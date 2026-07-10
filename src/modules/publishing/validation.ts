@@ -1,0 +1,146 @@
+import { questionContentSchema } from "@/modules/questions/content-schemas";
+import { THEMES } from "@/modules/games/themes";
+
+export interface PublishIssue {
+  path: string;
+  code: string;
+  message: string;
+}
+
+/**
+ * Minimal structural shape the validator needs — matches the draft graph
+ * loaded by getGameWithStructure, but kept structural so unit tests can
+ * construct fixtures without Prisma.
+ */
+export interface DraftGameForValidation {
+  title: string;
+  subject: string;
+  audience: string;
+  themeKey: string;
+  chapters: {
+    id: string;
+    title: string;
+    quests: {
+      id: string;
+      title: string;
+      activities: {
+        id: string;
+        type: string;
+        question: {
+          id: string;
+          type: string;
+          stem: string;
+          difficulty: number;
+          points: number;
+          deletedAt: Date | null;
+          content: unknown;
+        } | null;
+      }[];
+    }[];
+  }[];
+}
+
+export function validateGameForPublish(
+  game: DraftGameForValidation,
+): PublishIssue[] {
+  const issues: PublishIssue[] = [];
+  const push = (path: string, code: string, message: string) =>
+    issues.push({ path, code, message });
+
+  if (game.title.trim().length === 0) {
+    push("game.title", "MISSING_TITLE", "The game needs a title.");
+  }
+  if (game.subject.trim().length === 0) {
+    push("game.subject", "MISSING_SUBJECT", "The game needs a subject.");
+  }
+  if (game.audience.trim().length === 0) {
+    push("game.audience", "MISSING_AUDIENCE", "The game needs an audience.");
+  }
+  if (!(game.themeKey in THEMES)) {
+    push("game.themeKey", "UNKNOWN_THEME", `Unknown theme "${game.themeKey}".`);
+  }
+
+  if (game.chapters.length === 0) {
+    push("chapters", "NO_CHAPTERS", "Add at least one chapter.");
+  }
+
+  let questionActivityCount = 0;
+
+  game.chapters.forEach((chapter, chapterIndex) => {
+    const chapterPath = `chapters[${chapterIndex}]`;
+    if (chapter.quests.length === 0) {
+      push(
+        chapterPath,
+        "EMPTY_CHAPTER",
+        `Chapter "${chapter.title}" has no quests.`,
+      );
+    }
+    chapter.quests.forEach((quest, questIndex) => {
+      const questPath = `${chapterPath}.quests[${questIndex}]`;
+      if (quest.activities.length === 0) {
+        push(
+          questPath,
+          "EMPTY_QUEST",
+          `Quest "${quest.title}" has no activities. Add a question or remove the quest.`,
+        );
+      }
+      quest.activities.forEach((activity, activityIndex) => {
+        const activityPath = `${questPath}.activities[${activityIndex}]`;
+        if (activity.type !== "QUESTION") {
+          return;
+        }
+        questionActivityCount += 1;
+        const question = activity.question;
+        if (!question || question.deletedAt) {
+          push(
+            activityPath,
+            "MISSING_QUESTION",
+            "An activity references a deleted or missing question.",
+          );
+          return;
+        }
+        if (question.stem.trim().length === 0) {
+          push(
+            `${activityPath}.question`,
+            "EMPTY_STEM",
+            "A question has no text.",
+          );
+        }
+        if (question.points < 1) {
+          push(
+            `${activityPath}.question`,
+            "INVALID_POINTS",
+            `"${question.stem.slice(0, 40)}" must be worth at least 1 point.`,
+          );
+        }
+        if (question.difficulty < 1 || question.difficulty > 5) {
+          push(
+            `${activityPath}.question`,
+            "INVALID_DIFFICULTY",
+            `"${question.stem.slice(0, 40)}" has an out-of-range difficulty.`,
+          );
+        }
+        const content = questionContentSchema.safeParse(question.content);
+        if (!content.success) {
+          push(
+            `${activityPath}.question.content`,
+            "INVALID_CONTENT",
+            `"${question.stem.slice(0, 40) || "A question"}": ${content.error.issues
+              .map((issue) => issue.message)
+              .join("; ")}`,
+          );
+        }
+      });
+    });
+  });
+
+  if (questionActivityCount === 0) {
+    push(
+      "chapters",
+      "NO_QUESTIONS",
+      "The game needs at least one question before it can be published.",
+    );
+  }
+
+  return issues;
+}

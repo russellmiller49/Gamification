@@ -3,3 +3,25 @@
 
 This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` before writing any code. Heed deprecation notices.
 <!-- END:nextjs-agent-rules -->
+
+# QuestForge — agent guide
+
+Educational game builder platform. Read README.md for product/architecture. Key working knowledge:
+
+## Commands
+- `pnpm lint && pnpm typecheck` — must stay clean (one known RHF react-compiler *warning* is acceptable)
+- `pnpm test` (unit, no DB) · `pnpm test:int` (needs `docker compose up -d --wait`) · `pnpm test:e2e` (Playwright, builds prod, port 3001)
+- `pnpm db:migrate` / `db:seed` — Postgres runs in compose; `questforge_test` DB is created by `docker/postgres-init.sql`
+
+## Conventions that matter
+- **Logic lives in `src/modules/*/service.ts`** (unit/integration-testable). Server actions and route handlers are thin wrappers: `requireCreator()` → Zod parse → service → revalidate. Never put authorization in the proxy — `src/proxy.ts` is a UX-only cookie-presence redirect.
+- **The learner runtime reads only published snapshots** (`GameVersion.definition`, parsed via `loadDefinition`). Never serve draft tables to `/play`, and never serialize `GameDefinition` to the browser — only `toPlayerView()` output (it strips `correctOptionId`/explanations).
+- **Question payloads** are typed JSON validated by the discriminated union in `src/modules/questions/content-schemas.ts`. New question types add a union member + a compiled node type + grading fn.
+- Responses must reference the `QuestionVersion` presented; submissions are idempotent via DB unique constraints (insert-then-catch-P2002).
+
+## Stack gotchas (versions matter)
+- **Prisma 7**: no `url` in schema.prisma (lives in `prisma.config.ts`); client is generated TS at `src/generated/prisma` (ESM-only — cannot be `require`d from Playwright's CJS loader, hence `tests/e2e/reset-db.ts` runs via tsx); `new PrismaClient({ adapter: new PrismaPg(...) })`.
+- **Next 16**: root middleware file is `src/proxy.ts` (not middleware.ts); `params`/`searchParams`/`cookies()` are async — always await.
+- **shadcn/ui is Base UI-based**: Button has no `asChild` — use `src/components/ui/link-button.tsx` for link navigation (keeps role=link semantics; Base UI's `render` prop announces role=button). `form.tsx` is vendored (registry no longer ships RHF bindings).
+- **Auth.js v5 beta**: credentials provider ⇒ JWT strategy; `auth.config.ts` (no native imports) is split from `auth.ts` (argon2). Session augmentation in `src/modules/auth/types.d.ts`.
+- **Zod 4**: `z.email()`, `z.uuid()`, `z.cuid()` (not `z.string().email()` etc.).
