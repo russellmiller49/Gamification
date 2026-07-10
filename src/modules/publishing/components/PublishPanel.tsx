@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import {
   Card,
   CardContent,
@@ -189,8 +189,8 @@ export function PublishPanel({
                 </Button>
               </div>
               <p className="text-xs text-muted-foreground">
-                Anyone with the link can play. Access codes and passwords
-                arrive in a later phase.
+                Who can open this link is controlled in Access &amp;
+                embedding below.
               </p>
             </div>
 
@@ -213,6 +213,23 @@ export function PublishPanel({
               >
                 Copy embed code
               </Button>
+            </div>
+
+            <div className="space-y-2">
+              <p className="text-sm font-medium">Offline package</p>
+              {/* Plain anchor (not next/link): a file download, not a navigation. */}
+              <a
+                className={buttonVariants({ variant: "outline", size: "sm" })}
+                href={`/api/games/${gameId}/export`}
+                download
+              >
+                Download offline package (.zip)
+              </a>
+              <p className="text-xs text-muted-foreground">
+                A single-file player for use without internet. Contains the
+                answer key for on-device grading — share as practice
+                material, not as an assessment.
+              </p>
             </div>
           </>
         ) : null}

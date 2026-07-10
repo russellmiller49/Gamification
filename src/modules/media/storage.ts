@@ -77,6 +77,18 @@ export async function putObject(
   );
 }
 
+/** Full object download — used by the static export to inline images. */
+export async function getObjectBytes(key: string): Promise<Buffer> {
+  await ensureBucket();
+  const result = await getClient().send(
+    new GetObjectCommand({ Bucket: env.S3_BUCKET, Key: key }),
+  );
+  if (!result.Body) {
+    throw new Error(`Object ${key} has no body`);
+  }
+  return Buffer.from(await result.Body.transformToByteArray());
+}
+
 const SIGNED_URL_TTL_SECONDS = 60 * 60; // 1 hour
 
 export async function signedGetUrl(key: string): Promise<string> {

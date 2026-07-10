@@ -1,9 +1,11 @@
 import { Prisma } from "@/generated/prisma/client";
-import type { PrismaClient } from "@/generated/prisma/client";
-import { forbidden, notFound } from "@/lib/errors";
+import type { AccessMode, PrismaClient } from "@/generated/prisma/client";
+import { forbidden, notFound, unprocessable } from "@/lib/errors";
 import { prisma } from "@/lib/prisma";
 import { slugify, withSuffix } from "@/lib/slug";
+import { hashPassword } from "@/modules/auth/password";
 import type { CreateGameInput, UpdateGameInput } from "@/modules/games/schemas";
+import { generateAccessCode } from "@/modules/runtime/access";
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
@@ -180,6 +182,79 @@ export async function updateGameCustomization(
   });
   await writeAuditLog(prisma, creatorId, "game.customize", "Game", gameId);
   return game;
+}
+
+export interface AccessSettingsUpdate {
+  accessMode: AccessMode;
+  /** Replaces the stored password when provided; otherwise kept. */
+  newPassword?: string | undefined;
+  availableFrom: Date | null;
+  availableUntil: Date | null;
+  /** Validated bare origins (see parseAllowedOrigins). Empty = embed anywhere. */
+  embedAllowedOrigins: string[];
+}
+
+/**
+ * Update live access settings. These gate entry immediately — no republish
+ * needed. Secrets for inactive modes are kept so switching back is lossless.
+ * Returns the current access code (auto-generated on first switch to
+ * ACCESS_CODE) so the UI can display it.
+ */
+export async function updateGameAccess(
+  creatorId: string,
+  gameId: string,
+  update: AccessSettingsUpdate,
+): Promise<{ accessCode: string | null }> {
+  const game = await getOwnedGame(creatorId, gameId);
+  if (
+    update.availableFrom &&
+    update.availableUntil &&
+    update.availableFrom >= update.availableUntil
+  ) {
+    throw unprocessable("The opening time must be before the closing time");
+  }
+  if (
+    update.accessMode === "PASSWORD" &&
+    !update.newPassword &&
+    !game.accessPasswordHash
+  ) {
+    throw unprocessable("Set a password to enable password protection");
+  }
+
+  const accessCode =
+    update.accessMode === "ACCESS_CODE" && !game.accessCode
+      ? generateAccessCode()
+      : game.accessCode;
+
+  const updated = await prisma.game.update({
+    where: { id: gameId },
+    data: {
+      accessMode: update.accessMode,
+      accessCode,
+      ...(update.newPassword
+        ? { accessPasswordHash: await hashPassword(update.newPassword) }
+        : {}),
+      availableFrom: update.availableFrom,
+      availableUntil: update.availableUntil,
+      embedAllowedOrigins: update.embedAllowedOrigins,
+    },
+  });
+  await writeAuditLog(prisma, creatorId, "game.access", "Game", gameId, {
+    accessMode: update.accessMode,
+  });
+  return { accessCode: updated.accessCode };
+}
+
+/** Rotate the join code (e.g. after it leaked). Old code stops working. */
+export async function regenerateGameAccessCode(
+  creatorId: string,
+  gameId: string,
+): Promise<{ accessCode: string }> {
+  await getOwnedGame(creatorId, gameId);
+  const accessCode = generateAccessCode();
+  await prisma.game.update({ where: { id: gameId }, data: { accessCode } });
+  await writeAuditLog(prisma, creatorId, "game.access.code", "Game", gameId);
+  return { accessCode };
 }
 
 export async function softDeleteGame(creatorId: string, gameId: string) {

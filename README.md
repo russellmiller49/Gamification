@@ -35,9 +35,11 @@ Sign in with `SEED_CREATOR_EMAIL` / `SEED_CREATOR_PASSWORD` from your `.env` (de
 4. *From bank* reuses questions across games; the **Question banks** section manages your library — search, filter, edit, duplicate, archive, **import/export (CSV/JSON with templates)**.
 5. *Preview* plays the draft exactly as a learner will see it (responses aren't saved).
 6. *Publish* → validation runs (including encounter sanity checks), an immutable version is compiled, and you get a **share link** plus an **iframe embed code**.
-7. Open the share link in a private window: learners see a quest map (multi-quest games), clear quests for XP, reveal hints, and finish on a completion screen. Progress and random subsets are stable across refreshes.
-8. Back in the builder: *Results* shows sessions, completion rate, per-question correct rates, hint usage, and the most common wrong answer.
-9. Edit anything — the live game is untouched until you *Publish new version*. Roll back to any earlier version from the publish panel.
+7. **Access & embedding** (below the publish panel) controls entry to the live game — instantly, no republish: keep it **public**, require a **password**, or hand out a short **access code** (regenerate anytime to lock out old codes); add an **availability window** (opens/closes); restrict which sites may **embed** the game (enforced with a CSP `frame-ancestors` header).
+8. **Download offline package** produces a zip with a single-file `player.html`: all questions, images, hints, and grading (same rules as live, including partial credit) with zero network access — for practice on machines without internet. It necessarily contains the answer key, so treat it as practice material.
+9. Open the share link in a private window: learners see a quest map (multi-quest games), clear quests for XP, reveal hints, and finish on a completion screen. Progress and random subsets are stable across refreshes.
+10. Back in the builder: *Results* shows sessions, completion rate, per-question correct rates, hint usage, and the most common wrong answer.
+11. Edit anything — the live game is untouched until you *Publish new version*. Roll back to any earlier version from the publish panel.
 
 ## Commands
 
@@ -84,14 +86,19 @@ src/
 - **One content pipeline for every question type.** Each type contributes a Zod union member (stored content), an author payload (form shape), a grading function with an answer-reveal payload, and a player-safe projection. Ordering/matching ALWAYS ship shuffled with independent ids, so the payload can't leak answers even in devtools.
 - **Media is private by default.** Uploads land in a private bucket; every read uses a short-lived signed URL (verified: unsigned access is 403). Snapshots store asset ids, and URLs are resolved at serve time.
 - **Encounters plan per session, never dead-end.** Each session gets a stored activity plan (seeded by the session id: random subsets stay stable across refreshes; answers outside the plan are rejected). A quest clears early at `requiredCorrect`, but answering every planned question always clears it — no punishment loops. XP is granted exactly once, on the satisfying answer.
+- **Access control is live state, enforced in services.** Password/access-code unlocks exchange the secret for a slug-scoped, HMAC-signed, 12-hour cookie; the play page AND the session API verify it independently (`decideAccess`), so hiding the UI is never the security boundary. Availability windows gate entry only — in-flight sessions may finish. Wrong password and wrong code return the same shape (no oracle).
+- **The offline export duplicates grading deliberately — with a parity contract.** `player.html` ships a dependency-free grader; a unit suite runs identical cases through it and the live grader and fails on any divergence, so the two can't drift silently.
 
 ### Learner data flow
 
 ```
+POST /api/play/[slug]/unlock            exchange password/access code for a signed
+                                        12h access cookie (protected games only)
 POST /api/play/[slug]/sessions          start (anonymous learner cookie, display name)
 GET  /api/play/sessions/[id]            resume state after refresh
 POST /api/play/sessions/[id]/responses  idempotent answer submission (transaction:
                                         response insert → score/xp/progress → completion)
+GET  /api/games/[gameId]/export         creator-only offline zip (player.html + README)
 ```
 
 Anonymous learners get a long-lived `qf_learner` cookie for continuity; inside third-party iframes (where cookies may be blocked) possession of the unguessable session id carries the session instead.
@@ -116,12 +123,13 @@ The app is a standard Next.js server: any Docker-capable host (or Node host) + P
 
 ## Security notes
 
-- argon2id password hashing (OWASP parameters); JWT sessions via Auth.js v5.
-- Authorization is enforced in services (`requireCreator()` + per-row ownership checks), not middleware; the proxy is navigation UX only.
+- argon2id password hashing (OWASP parameters) for the creator account AND game passwords; JWT sessions via Auth.js v5.
+- Authorization is enforced in services (`requireCreator()` + per-row ownership checks), not middleware; the proxy is navigation UX plus a per-game CSP `frame-ancestors` header on /play.
+- Game access tokens are HMAC-SHA256 signed (constant-time compare), slug-scoped, 12-hour expiry, httpOnly.
 - All inputs are Zod-validated at every boundary (actions, REST, JSONB reads).
-- Correct answers and explanations never leave the server before grading.
+- Correct answers and explanations never leave the server before grading — except in the creator's explicit offline export, which says so on the tin.
 - Reward/score writes are transactional and idempotent by DB constraint.
-- Audit log records creator actions (create/update/publish/rollback/delete).
+- Audit log records creator actions (create/update/publish/rollback/delete/access changes).
 
 ## Known limitations (deliberate, per phase plan)
 
@@ -132,9 +140,11 @@ The app is a standard Next.js server: any Docker-capable host (or Node host) + P
 - No email verification/reset yet (Mailpit provisioned; seeded creator is pre-verified).
 - Remediation media after wrong answers (videos/lessons) is future work; retries exist today (per-question attempt limits, first-attempt scoring).
 - Achievements/badges, collectible items, and avatar customization are the next mechanics batch; streaks/daily challenges need learner accounts (Phase 7).
-- No rate limiting yet (Phase 9). Embed allowed-domain enforcement is Phase 5 (the embed code works today).
+- No rate limiting yet (Phase 9) — relevant to the unlock endpoint: access codes are 6 chars from a 31-char alphabet (~900M combinations), fine for classroom use, not for secrets.
+- The offline export renders rich text as plain text (no Markdown/LaTeX) and simplifies encounters (all questions, unlimited retries, optional answer reveal); its answer key is embedded by necessity. Embed origin changes take up to 30 s to reach the proxy header cache.
+- Access protection is password/code only; "require learner accounts" arrives with Phase 7 learner accounts.
 - Session cookies don't slide (30-day absolute expiry) — acceptable single-creator tradeoff.
 
 ## Roadmap
 
-~~P2 question types + banks UI + import/export + rich text/LaTeX + images~~ (done) → ~~P3 encounter engine + outline editor + quest runtime~~ (done) → ~~P4 theme/map editors, retries, levels, focus mode~~ (done; achievements/avatars pending) → P5 embed hardening, access protection, static export → P6 video/audio + timestamped questions + hotspots → P7 cohorts, learner accounts, full analytics, certificates → P8 AI-assisted authoring (optional, human-reviewed) → P9 accessibility/security/performance hardening.
+~~P2 question types + banks UI + import/export + rich text/LaTeX + images~~ (done) → ~~P3 encounter engine + outline editor + quest runtime~~ (done) → ~~P4 theme/map editors, retries, levels, focus mode~~ (done; achievements/avatars pending) → ~~P5 access protection + scheduling, embed allow-list CSP, offline static export~~ (done) → P6 video/audio + timestamped questions + hotspots → P7 cohorts, learner accounts, full analytics, certificates → P8 AI-assisted authoring (optional, human-reviewed) → P9 accessibility/security/performance hardening.

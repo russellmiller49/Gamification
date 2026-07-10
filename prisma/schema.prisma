@@ -17,6 +17,12 @@ enum GameStatus {
   ARCHIVED
 }
 
+enum AccessMode {
+  PUBLIC
+  PASSWORD
+  ACCESS_CODE
+}
+
 // Grows per phase: FILL_BLANK, HOTSPOT, CASE, BRANCHING, ...
 enum QuestionType {
   MCQ_SINGLE
@@ -128,6 +134,14 @@ model Game {
   // Game systems: { showXp, levels: {enabled, thresholds}, focusModeEnabled }.
   mechanics        Json?
   status           GameStatus @default(DRAFT)
+  // Operational access controls — enforced live, no republish needed.
+  accessMode          AccessMode @default(PUBLIC)
+  accessPasswordHash  String?
+  accessCode          String?
+  availableFrom       DateTime?
+  availableUntil      DateTime?
+  // Origins allowed to iframe /play (empty = anyone may embed).
+  embedAllowedOrigins String[]   @default([])
   // Live pointer: which immutable version /play serves. Enables rollback.
   currentVersionId String?    @unique
   deletedAt        DateTime?

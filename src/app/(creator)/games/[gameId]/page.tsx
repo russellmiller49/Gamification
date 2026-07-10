@@ -24,6 +24,7 @@ import {
   BuilderWorkspace,
   type OutlineChapterData,
 } from "@/modules/games/components/BuilderOutline";
+import { AccessPanel } from "@/modules/games/components/AccessPanel";
 import { CustomizePanel } from "@/modules/games/components/CustomizePanel";
 import { playUrlFor, listGameVersions } from "@/modules/publishing/service";
 import { PublishPanel } from "@/modules/publishing/components/PublishPanel";
@@ -135,6 +136,15 @@ export default async function GameBuilderPage({
             status={game.status}
             playUrl={playUrlFor(game.slug)}
             versions={versions}
+          />
+          <AccessPanel
+            gameId={game.id}
+            accessMode={game.accessMode}
+            hasPassword={game.accessPasswordHash !== null}
+            accessCode={game.accessCode}
+            availableFrom={game.availableFrom?.toISOString() ?? null}
+            availableUntil={game.availableUntil?.toISOString() ?? null}
+            embedAllowedOrigins={game.embedAllowedOrigins}
           />
           <Card>
             <CardHeader>

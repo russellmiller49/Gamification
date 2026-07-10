@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 
+import { accessCookieName } from "@/modules/runtime/access";
 import { startSessionSchema } from "@/modules/runtime/api-schemas";
 import { toErrorResponse } from "@/modules/runtime/http";
 import { getOrCreateAnonymousLearner } from "@/modules/runtime/learner";
@@ -19,6 +20,7 @@ export async function POST(
       slug,
       displayName: input.displayName,
       learnerId: learner.id,
+      accessToken: request.cookies.get(accessCookieName(slug))?.value ?? null,
     });
     return NextResponse.json(payload, { status: 201 });
   } catch (error) {

@@ -8,6 +8,7 @@ import {
   loadDefinition,
   type GameDefinition,
 } from "@/modules/publishing/definition";
+import { decideAccess, type AccessDecision } from "@/modules/runtime/access";
 import type { SubmitResponseInput } from "@/modules/runtime/api-schemas";
 import {
   gradeAnswer,
@@ -192,6 +193,7 @@ export async function startSession(input: {
   slug: string;
   displayName?: string | undefined;
   learnerId: string;
+  accessToken?: string | null | undefined;
 }): Promise<SessionPayload> {
   const game = await prisma.game.findUnique({
     where: { slug: input.slug },
@@ -204,6 +206,14 @@ export async function startSession(input: {
     !game.currentVersion
   ) {
     throw notFound("This game is not available");
+  }
+  const access = decideAccess(game, input.accessToken);
+  if (access.status !== "ok") {
+    throw forbidden(
+      access.status === "locked"
+        ? "This game requires an access code or password"
+        : "This game is not currently available",
+    );
   }
   const definition = loadDefinition(game.currentVersion.definition);
 
@@ -491,8 +501,7 @@ export async function submitResponse(
   }
 }
 
-/** Sanity accessor used by the play page to render the start screen. */
-export async function getPublishedGameIntro(slug: string): Promise<{
+export interface GameIntro {
   title: string;
   description: string;
   subject: string;
@@ -501,7 +510,19 @@ export async function getPublishedGameIntro(slug: string): Promise<{
   themeConfig: GameDefinition["game"]["themeConfig"];
   mechanics: GameDefinition["game"]["mechanics"];
   totals: GameDefinition["totals"];
-} | null> {
+}
+
+export type PlayEntry =
+  | { status: "missing" }
+  | { status: "unavailable"; reason: "not-yet" | "expired"; title: string }
+  | { status: "locked"; mode: "PASSWORD" | "ACCESS_CODE"; title: string }
+  | { status: "ok"; intro: GameIntro };
+
+/** Entry decision for the play page: availability, gating, and intro data. */
+export async function getPlayEntry(
+  slug: string,
+  accessToken: string | null | undefined,
+): Promise<PlayEntry> {
   const game = await prisma.game.findUnique({
     where: { slug },
     include: { currentVersion: { select: { definition: true } } },
@@ -512,17 +533,27 @@ export async function getPublishedGameIntro(slug: string): Promise<{
     game.status !== "PUBLISHED" ||
     !game.currentVersion
   ) {
-    return null;
+    return { status: "missing" };
+  }
+  const access: AccessDecision = decideAccess(game, accessToken);
+  if (access.status === "unavailable") {
+    return { status: "unavailable", reason: access.reason, title: game.title };
+  }
+  if (access.status === "locked") {
+    return { status: "locked", mode: access.mode, title: game.title };
   }
   const definition = loadDefinition(game.currentVersion.definition);
   return {
-    title: definition.game.title,
-    description: definition.game.description,
-    subject: definition.game.subject,
-    audience: definition.game.audience,
-    themeKey: definition.game.themeKey,
-    themeConfig: definition.game.themeConfig,
-    mechanics: definition.game.mechanics,
-    totals: definition.totals,
+    status: "ok",
+    intro: {
+      title: definition.game.title,
+      description: definition.game.description,
+      subject: definition.game.subject,
+      audience: definition.game.audience,
+      themeKey: definition.game.themeKey,
+      themeConfig: definition.game.themeConfig,
+      mechanics: definition.game.mechanics,
+      totals: definition.totals,
+    },
   };
 }
