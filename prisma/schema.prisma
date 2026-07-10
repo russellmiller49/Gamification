@@ -1,0 +1,324 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ---------------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------------
+
+enum GameStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+// Grows per phase: MCQ_MULTI, TRUE_FALSE, NUMERIC, SHORT_TEXT, FILL_BLANK,
+// MATCHING, ORDERING, ...
+enum QuestionType {
+  MCQ_SINGLE
+}
+
+enum QuestionStatus {
+  DRAFT
+  READY
+  ARCHIVED
+}
+
+// Grows per phase: NARRATIVE, BOSS_ENCOUNTER, CHECKPOINT, ...
+enum ActivityType {
+  QUESTION
+}
+
+enum SessionStatus {
+  ACTIVE
+  COMPLETED
+  ABANDONED
+}
+
+enum LearnerKind {
+  ANONYMOUS
+  REGISTERED
+}
+
+enum ActorType {
+  CREATOR
+  LEARNER
+  SYSTEM
+}
+
+// ---------------------------------------------------------------------------
+// Creator
+// ---------------------------------------------------------------------------
+
+model Creator {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  name         String
+  passwordHash String
+  // Plain string, promoted to an enum when collaborator roles land.
+  role         String   @default("OWNER")
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  games             Game[]
+  questionBanks     QuestionBank[]
+  questions         Question[]
+  publishedVersions GameVersion[]  @relation("PublishedBy")
+}
+
+// ---------------------------------------------------------------------------
+// Game + published versions
+// ---------------------------------------------------------------------------
+
+model Game {
+  id               String     @id @default(cuid())
+  creatorId        String
+  title            String
+  slug             String     @unique
+  subject          String
+  audience         String
+  description      String     @default("")
+  // Validated against the code-side theme registry, not a DB enum, so adding
+  // a theme never requires a migration.
+  themeKey         String     @default("classic")
+  status           GameStatus @default(DRAFT)
+  // Live pointer: which immutable version /play serves. Enables rollback.
+  currentVersionId String?    @unique
+  deletedAt        DateTime?
+  createdAt        DateTime   @default(now())
+  updatedAt        DateTime   @updatedAt
+
+  creator        Creator       @relation(fields: [creatorId], references: [id])
+  currentVersion GameVersion?  @relation("CurrentVersion", fields: [currentVersionId], references: [id])
+  versions       GameVersion[] @relation("GameVersions")
+  chapters       Chapter[]
+  sessions       GameSession[]
+
+  @@index([creatorId, status, deletedAt])
+}
+
+model GameVersion {
+  id            String   @id @default(cuid())
+  gameId        String
+  versionNumber Int
+  // Immutable GameDefinition snapshot; carries its own schemaVersion.
+  definition    Json
+  publishedAt   DateTime @default(now())
+  publishedById String
+
+  game        Game          @relation("GameVersions", fields: [gameId], references: [id])
+  publishedBy Creator       @relation("PublishedBy", fields: [publishedById], references: [id])
+  liveFor     Game?         @relation("CurrentVersion")
+  sessions    GameSession[]
+
+  @@unique([gameId, versionNumber])
+}
+
+// ---------------------------------------------------------------------------
+// Draft structure (hard-delete: published state lives in immutable snapshots)
+// ---------------------------------------------------------------------------
+
+model Chapter {
+  id          String @id @default(cuid())
+  gameId      String
+  title       String
+  description String @default("")
+  // Deliberately non-unique so reorders stay a single UPDATE; the compiler
+  // sorts and the publish validator normalizes.
+  orderIndex  Int
+
+  game   Game    @relation(fields: [gameId], references: [id], onDelete: Cascade)
+  quests Quest[]
+
+  @@index([gameId, orderIndex])
+}
+
+model Quest {
+  id          String @id @default(cuid())
+  chapterId   String
+  title       String
+  description String @default("")
+  orderIndex  Int
+  xpReward    Int    @default(50)
+
+  chapter    Chapter    @relation(fields: [chapterId], references: [id], onDelete: Cascade)
+  activities Activity[]
+
+  @@index([chapterId, orderIndex])
+}
+
+model Activity {
+  id         String       @id @default(cuid())
+  questId    String
+  type       ActivityType @default(QUESTION)
+  orderIndex Int
+  // Nullable: future activity types (narrative, checkpoint) have no question.
+  questionId String?
+  config     Json?
+
+  quest    Quest     @relation(fields: [questId], references: [id], onDelete: Cascade)
+  question Question? @relation(fields: [questionId], references: [id])
+
+  @@index([questId, orderIndex])
+}
+
+// ---------------------------------------------------------------------------
+// Question bank
+// ---------------------------------------------------------------------------
+
+model QuestionBank {
+  id          String   @id @default(cuid())
+  creatorId   String
+  name        String
+  description String   @default("")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  creator   Creator    @relation(fields: [creatorId], references: [id])
+  questions Question[]
+
+  @@unique([creatorId, name])
+}
+
+model Question {
+  id                  String         @id @default(cuid())
+  creatorId           String
+  bankId              String
+  type                QuestionType
+  stem                String
+  explanation         String?
+  // 1..5, enforced by Zod at the boundary.
+  difficulty          Int            @default(2)
+  points              Int            @default(10)
+  tags                String[]       @default([])
+  // Type-specific payload validated by a Zod discriminated union; for
+  // MCQ_SINGLE: { kind, options[{id,text}], correctOptionId, shuffleOptions }.
+  content             Json
+  status              QuestionStatus @default(DRAFT)
+  latestVersionNumber Int            @default(0)
+  // Canonical-JSON sha256 of the versionable payload; publishing cuts a new
+  // QuestionVersion only when this changes.
+  contentHash         String?
+  deletedAt           DateTime?
+  createdAt           DateTime       @default(now())
+  updatedAt           DateTime       @updatedAt
+
+  creator    Creator           @relation(fields: [creatorId], references: [id])
+  bank       QuestionBank      @relation(fields: [bankId], references: [id])
+  versions   QuestionVersion[]
+  activities Activity[]
+
+  @@index([bankId, status, deletedAt])
+  @@index([creatorId, deletedAt])
+}
+
+model QuestionVersion {
+  id            String   @id @default(cuid())
+  questionId    String
+  versionNumber Int
+  // Frozen { type, stem, explanation, difficulty, points, content }.
+  snapshot      Json
+  contentHash   String
+  createdAt     DateTime @default(now())
+
+  question  Question           @relation(fields: [questionId], references: [id])
+  responses QuestionResponse[]
+
+  @@unique([questionId, versionNumber])
+  @@index([questionId, contentHash])
+}
+
+// ---------------------------------------------------------------------------
+// Learners + runtime
+// ---------------------------------------------------------------------------
+
+model Learner {
+  id           String      @id @default(cuid())
+  kind         LearnerKind @default(ANONYMOUS)
+  // Random token held in the qf_learner cookie for anonymous continuity.
+  anonymousKey String?     @unique
+  displayName  String?
+  // For future registered learners (Phase 7).
+  email        String?     @unique
+  deletedAt    DateTime?
+  createdAt    DateTime    @default(now())
+
+  sessions GameSession[]
+}
+
+model GameSession {
+  id              String        @id @default(cuid())
+  gameId          String
+  // Pins the exact snapshot being played; a republish never affects an
+  // in-flight session.
+  gameVersionId   String
+  learnerId       String
+  displayName     String?
+  status          SessionStatus @default(ACTIVE)
+  score           Int           @default(0)
+  xpEarned        Int           @default(0)
+  answeredCount   Int           @default(0)
+  // Denormalized from the snapshot at session start.
+  totalActivities Int
+  startedAt       DateTime      @default(now())
+  completedAt     DateTime?
+  lastActivityAt  DateTime      @default(now())
+
+  game        Game               @relation(fields: [gameId], references: [id])
+  gameVersion GameVersion        @relation(fields: [gameVersionId], references: [id])
+  learner     Learner            @relation(fields: [learnerId], references: [id])
+  responses   QuestionResponse[]
+
+  @@index([gameId, startedAt])
+  @@index([gameVersionId, status])
+}
+
+model QuestionResponse {
+  id                String   @id @default(cuid())
+  sessionId         String
+  // The exact version presented to the learner.
+  questionVersionId String
+  // Snapshot node id — intentionally NOT an FK to the mutable draft Activity.
+  activityNodeId    String
+  // Generic per-type answer payload; { selectedOptionId } for MCQ_SINGLE.
+  answer            Json
+  // Denormalized from `answer` so distractor analytics is a plain GROUP BY.
+  selectedOptionId  String?
+  isCorrect         Boolean
+  pointsAwarded     Int
+  responseTimeMs    Int?
+  idempotencyKey    String
+  createdAt         DateTime @default(now())
+
+  session         GameSession     @relation(fields: [sessionId], references: [id])
+  questionVersion QuestionVersion @relation(fields: [questionVersionId], references: [id])
+
+  @@unique([sessionId, idempotencyKey])
+  @@unique([sessionId, activityNodeId])
+  @@index([questionVersionId, isCorrect])
+  @@index([questionVersionId, selectedOptionId])
+}
+
+// ---------------------------------------------------------------------------
+// Audit
+// ---------------------------------------------------------------------------
+
+model AuditLog {
+  id         String    @id @default(cuid())
+  actorType  ActorType
+  actorId    String?
+  // e.g. "game.create", "game.publish", "question.update"
+  action     String
+  entityType String
+  entityId   String
+  metadata   Json?
+  createdAt  DateTime  @default(now())
+
+  @@index([entityType, entityId])
+  @@index([createdAt])
+}
