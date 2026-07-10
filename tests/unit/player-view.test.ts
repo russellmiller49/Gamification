@@ -30,6 +30,7 @@ function definitionWith(content: QuestionContent): GameDefinition {
             description: "",
             order: 0,
             xpReward: 50,
+            encounter: { questionCount: null, requiredCorrect: null },
             activities: [
               {
                 id: "act1",
@@ -42,6 +43,7 @@ function definitionWith(content: QuestionContent): GameDefinition {
                   type: content.kind,
                   stem: "Stem",
                   explanation: "Secret explanation",
+                  hint: null,
                   difficulty: 1,
                   points: 10,
                   image: null,

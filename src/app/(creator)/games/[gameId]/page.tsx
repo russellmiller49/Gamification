@@ -14,11 +14,14 @@ import { isAppError } from "@/lib/errors";
 import { requireCreatorPage } from "@/modules/auth/guards";
 import { GameForm } from "@/modules/games/components/GameForm";
 import { getGameWithStructure } from "@/modules/games/service";
+import { parseEncounterConfig } from "@/modules/games/encounter";
+import {
+  BuilderWorkspace,
+  type OutlineChapterData,
+} from "@/modules/games/components/BuilderOutline";
 import { playUrlFor, listGameVersions } from "@/modules/publishing/service";
 import { PublishPanel } from "@/modules/publishing/components/PublishPanel";
-import { AddFromBankDialog } from "@/modules/questions/components/AddFromBankDialog";
 import type { EditorQuestion } from "@/modules/questions/components/QuestionEditorDialog";
-import { QuestionsPanel } from "@/modules/questions/components/QuestionsPanel";
 import {
   questionContentSchema,
   questionImageSchema,
@@ -49,33 +52,43 @@ export default async function GameBuilderPage({
 
   const versions = await listGameVersions(creatorId, gameId);
 
-  const questions: EditorQuestion[] = game.chapters
-    .flatMap((chapter) => chapter.quests)
-    .flatMap((quest) => quest.activities)
-    .flatMap((activity) => {
-      const question = activity.question;
-      if (!question || question.deletedAt) {
-        return [];
-      }
-      const content = questionContentSchema.safeParse(question.content);
-      if (!content.success) {
-        return [];
-      }
-      const image = questionImageSchema.safeParse(question.image);
-      return [
-        {
+  const outline: OutlineChapterData[] = game.chapters.map((chapter) => ({
+    id: chapter.id,
+    title: chapter.title,
+    description: chapter.description,
+    quests: chapter.quests.map((quest) => ({
+      id: quest.id,
+      chapterId: chapter.id,
+      title: quest.title,
+      description: quest.description,
+      xpReward: quest.xpReward,
+      encounterConfig: parseEncounterConfig(quest.encounterConfig),
+      questions: quest.activities.flatMap((activity) => {
+        const question = activity.question;
+        if (!question || question.deletedAt) {
+          return [];
+        }
+        const content = questionContentSchema.safeParse(question.content);
+        if (!content.success) {
+          return [];
+        }
+        const image = questionImageSchema.safeParse(question.image);
+        const editorQuestion: EditorQuestion = {
           id: question.id,
           type: question.type as QuestionTypeKey,
           stem: question.stem,
           explanation: question.explanation,
+          hint: question.hint,
           difficulty: question.difficulty,
           points: question.points,
           tags: question.tags,
           image: image.success ? image.data : null,
           content: content.data,
-        },
-      ];
-    });
+        };
+        return [{ activityId: activity.id, question: editorQuestion }];
+      }),
+    })),
+  }));
 
   return (
     <div className="space-y-6">
@@ -105,13 +118,9 @@ export default async function GameBuilderPage({
         </div>
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_380px]">
+      <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_360px]">
         <div className="space-y-6">
-          <QuestionsPanel
-            gameId={game.id}
-            questions={questions}
-            extraActions={<AddFromBankDialog gameId={game.id} />}
-          />
+          <BuilderWorkspace gameId={game.id} chapters={outline} />
         </div>
         <div className="space-y-6">
           <PublishPanel

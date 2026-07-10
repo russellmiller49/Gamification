@@ -62,6 +62,7 @@ export async function publishGame(
         type: question.type,
         stem: question.stem,
         explanation: question.explanation,
+        hint: question.hint,
         difficulty: question.difficulty,
         points: question.points,
         image: question.image,

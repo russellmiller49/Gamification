@@ -9,6 +9,8 @@ export interface QuestionStats {
   attempts: number;
   correct: number;
   correctRate: number;
+  /** How many responses used the hint before answering. */
+  hintUses: number;
   /** Text of the most-selected wrong option, if any wrong picks exist. */
   topDistractor: string | null;
 }
@@ -56,26 +58,35 @@ export async function getGameResultsSummary(
 
   const completed = sessions.filter((s) => s.status === "COMPLETED");
 
-  const [attemptGroups, correctGroups, distractorGroups] = await Promise.all([
-    prisma.questionResponse.groupBy({
-      by: ["questionVersionId"],
-      where: { session: { gameId } },
-      _count: { _all: true },
-    }),
-    prisma.questionResponse.groupBy({
-      by: ["questionVersionId"],
-      where: { session: { gameId }, isCorrect: true },
-      _count: { _all: true },
-    }),
-    prisma.questionResponse.groupBy({
-      by: ["questionVersionId", "selectedOptionId"],
-      where: { session: { gameId }, isCorrect: false },
-      _count: { _all: true },
-    }),
-  ]);
+  const [attemptGroups, correctGroups, distractorGroups, hintGroups] =
+    await Promise.all([
+      prisma.questionResponse.groupBy({
+        by: ["questionVersionId"],
+        where: { session: { gameId } },
+        _count: { _all: true },
+      }),
+      prisma.questionResponse.groupBy({
+        by: ["questionVersionId"],
+        where: { session: { gameId }, isCorrect: true },
+        _count: { _all: true },
+      }),
+      prisma.questionResponse.groupBy({
+        by: ["questionVersionId", "selectedOptionId"],
+        where: { session: { gameId }, isCorrect: false },
+        _count: { _all: true },
+      }),
+      prisma.questionResponse.groupBy({
+        by: ["questionVersionId"],
+        where: { session: { gameId }, hintUsed: true },
+        _count: { _all: true },
+      }),
+    ]);
 
   const correctByVersion = new Map(
     correctGroups.map((group) => [group.questionVersionId, group._count._all]),
+  );
+  const hintsByVersion = new Map(
+    hintGroups.map((group) => [group.questionVersionId, group._count._all]),
   );
 
   const versionIds = attemptGroups.map((group) => group.questionVersionId);
@@ -121,6 +132,7 @@ export async function getGameResultsSummary(
         attempts,
         correct,
         correctRate: attempts > 0 ? correct / attempts : 0,
+        hintUses: hintsByVersion.get(group.questionVersionId) ?? 0,
         topDistractor: topWrong ? (optionText.get(topWrong) ?? null) : null,
       };
     })

@@ -104,6 +104,7 @@ describe("multi-type end-to-end play", () => {
         gameId: game.id,
         stem: payload.stem,
         explanation: "",
+        hint: "",
         difficulty: 2,
         points: payload.points,
         tags: [],

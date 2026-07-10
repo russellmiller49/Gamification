@@ -109,7 +109,10 @@ test("creator builds and publishes a game; a learner completes it; results appea
   await learnerPage.getByRole("radio", { name: "True", exact: true }).click();
   await learnerPage.getByRole("button", { name: "Submit answer" }).click();
   await expect(learnerPage.getByText(/Correct!/)).toBeVisible();
-  await learnerPage.getByRole("button", { name: "Finish" }).click();
+  // Answering the quest's last question clears it → interstitial → results.
+  await learnerPage.getByRole("button", { name: "Continue" }).click();
+  await expect(learnerPage.getByText("Quest cleared")).toBeVisible();
+  await learnerPage.getByRole("button", { name: "See your results" }).click();
 
   await expect(learnerPage.getByText("Quest complete")).toBeVisible();
   await expect(learnerPage.getByText("100%")).toBeVisible();

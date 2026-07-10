@@ -11,6 +11,7 @@ function snapshot(points: number): QuestionSnapshot {
     type: "MCQ_SINGLE",
     stem: "Stem?",
     explanation: "Because.",
+    hint: null,
     difficulty: 2,
     points,
     image: null,

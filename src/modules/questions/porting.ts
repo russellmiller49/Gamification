@@ -22,6 +22,7 @@ import { authorContentSchema, type AuthorContent } from "@/modules/questions/sch
 export interface PortableQuestion {
   stem: string;
   explanation: string;
+  hint: string;
   difficulty: number;
   points: number;
   tags: string[];
@@ -46,6 +47,7 @@ const MAX_IMPORT_ROWS = 500;
 interface ExportableQuestion {
   stem: string;
   explanation: string | null;
+  hint: string | null;
   difficulty: number;
   points: number;
   tags: string[];
@@ -65,6 +67,7 @@ export function questionsToJson(questions: ExportableQuestion[]): string {
       questions: questions.map((question) => ({
         stem: question.stem,
         explanation: question.explanation ?? "",
+        hint: question.hint ?? "",
         difficulty: question.difficulty,
         points: question.points,
         tags: question.tags,
@@ -188,6 +191,7 @@ export function questionsToCsv(questions: ExportableQuestion[]): {
 const portableQuestionSchema = z.object({
   stem: z.string().trim().min(1, "stem is required").max(2000),
   explanation: z.string().trim().max(2000).default(""),
+  hint: z.string().trim().max(500).default(""),
   difficulty: z.number().int().min(1).max(5).default(2),
   points: z.number().int().min(1).max(1000).default(10),
   tags: z.array(z.string().trim().min(1).max(40)).max(10).default([]),
@@ -541,6 +545,7 @@ export function buildJsonTemplate(): string {
 export function toExportable(question: {
   stem: string;
   explanation: string | null;
+  hint?: string | null;
   difficulty: number;
   points: number;
   tags: string[];
@@ -553,6 +558,7 @@ export function toExportable(question: {
   return {
     stem: question.stem,
     explanation: question.explanation,
+    hint: question.hint ?? null,
     difficulty: question.difficulty,
     points: question.points,
     tags: question.tags,

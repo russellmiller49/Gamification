@@ -140,6 +140,7 @@ export default async function BankPage({ params, searchParams }: BankPageProps) 
                   type: question.type as QuestionTypeKey,
                   stem: question.stem,
                   explanation: question.explanation,
+                  hint: question.hint,
                   difficulty: question.difficulty,
                   points: question.points,
                   tags: question.tags,

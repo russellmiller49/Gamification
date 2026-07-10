@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { encounterConfigSchema } from "@/modules/games/encounter";
 import {
   QUESTION_TYPES,
   questionContentSchema,
@@ -24,6 +25,7 @@ export const compiledQuestionSchema = z
     type: z.enum(QUESTION_TYPES),
     stem: z.string().min(1),
     explanation: z.string().nullable(),
+    hint: z.string().nullable().default(null),
     difficulty: z.number().int().min(1).max(5),
     points: z.number().int().min(1),
     image: questionImageSchema.nullable().default(null),
@@ -56,6 +58,11 @@ export const questNodeSchema = z.object({
   description: z.string(),
   order: z.number().int().min(0),
   xpReward: z.number().int().min(0),
+  // Defaults keep pre-P3 snapshots (no encounter field) loading unchanged.
+  encounter: encounterConfigSchema.default({
+    questionCount: null,
+    requiredCorrect: null,
+  }),
   activities: z.array(activityNodeSchema).min(1),
 });
 

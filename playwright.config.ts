@@ -3,7 +3,7 @@ import { config as loadEnv } from "dotenv";
 
 loadEnv();
 
-const E2E_PORT = 3001;
+const E2E_PORT = 3210;
 const E2E_BASE_URL = `http://localhost:${E2E_PORT}`;
 const E2E_DATABASE_URL =
   process.env.DATABASE_URL_TEST ??

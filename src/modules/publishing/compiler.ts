@@ -1,3 +1,4 @@
+import { parseEncounterConfig } from "@/modules/games/encounter";
 import {
   gameDefinitionSchema,
   type GameDefinition,
@@ -29,6 +30,7 @@ export interface CompileGameInput {
       description: string;
       orderIndex: number;
       xpReward: number;
+      encounterConfig?: unknown;
       activities: {
         id: string;
         type: string;
@@ -67,6 +69,7 @@ export function compileGameDefinition(input: CompileGameInput): GameDefinition {
         description: quest.description,
         order: questOrder,
         xpReward: quest.xpReward,
+        encounter: parseEncounterConfig(quest.encounterConfig),
         activities: [...quest.activities]
           .sort(byOrder)
           .filter(
@@ -91,6 +94,7 @@ export function compileGameDefinition(input: CompileGameInput): GameDefinition {
                 type: version.snapshot.type,
                 stem: version.snapshot.stem,
                 explanation: version.snapshot.explanation,
+                hint: version.snapshot.hint,
                 difficulty: version.snapshot.difficulty,
                 points: version.snapshot.points,
                 image: version.snapshot.image,

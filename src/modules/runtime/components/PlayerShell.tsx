@@ -7,12 +7,20 @@ import type { ThemePreset } from "@/modules/games/themes";
 import type { GameDefinition } from "@/modules/publishing/definition";
 import type { LearnerAnswer } from "@/modules/runtime/answers";
 import { gradeAnswer } from "@/modules/runtime/grading";
+import {
+  allQuestsSatisfied,
+  computeQuestStates,
+  fullPlan,
+  type QuestState,
+} from "@/modules/runtime/plan";
 import type {
   PlayerGameView,
   PlayerQuestion,
 } from "@/modules/runtime/player-view";
 import { toPlayerView } from "@/modules/runtime/player-view";
 import { CompletionScreen } from "@/modules/runtime/components/CompletionScreen";
+import { QuestDoneScreen } from "@/modules/runtime/components/QuestDoneScreen";
+import { QuestMap } from "@/modules/runtime/components/QuestMap";
 import {
   QuestionCard,
   type FeedbackView,
@@ -21,16 +29,9 @@ import { StartScreen } from "@/modules/runtime/components/StartScreen";
 
 interface PlayItem {
   activityNodeId: string;
+  questId: string;
   questTitle: string;
   question: PlayerQuestion;
-}
-
-interface ProgressState {
-  score: number;
-  xpEarned: number;
-  answeredCount: number;
-  totalActivities: number;
-  completed: boolean;
 }
 
 interface PlayerShellProps {
@@ -52,18 +53,12 @@ interface PlayerShellProps {
   previewView?: PlayerGameView;
 }
 
-type Phase = "loading" | "start" | "playing" | "complete";
+type Phase = "loading" | "start" | "map" | "playing" | "questDone" | "complete";
 
-function flattenView(view: PlayerGameView): PlayItem[] {
-  return view.chapters.flatMap((chapter) =>
-    chapter.quests.flatMap((quest) =>
-      quest.activities.map((activity) => ({
-        activityNodeId: activity.id,
-        questTitle: `${chapter.title} — ${quest.title}`,
-        question: activity.question,
-      })),
-    ),
-  );
+interface QuestDoneInfo {
+  questId: string;
+  title: string;
+  xpAwarded: number;
 }
 
 export function PlayerShell({
@@ -87,17 +82,22 @@ export function PlayerShell({
         (previewDefinition ? toPlayerView(previewDefinition, "preview") : null))
       : null,
   );
-  const [progress, setProgress] = useState<ProgressState>({
-    score: 0,
-    xpEarned: 0,
-    answeredCount: 0,
-    totalActivities: intro.totals.activities,
-    completed: false,
-  });
+  const [questStates, setQuestStates] = useState<QuestState[]>([]);
+  const [score, setScore] = useState(0);
+  const [xpEarned, setXpEarned] = useState(0);
+  const [completed, setCompleted] = useState(false);
   const [answeredIds, setAnsweredIds] = useState<Set<string>>(new Set());
-  const [correctCount, setCorrectCount] = useState(0);
+  // Preview grading needs the running response list to recompute quest states.
+  const [previewResponses, setPreviewResponses] = useState<
+    { activityNodeId: string; isCorrect: boolean }[]
+  >([]);
+  const [currentQuestId, setCurrentQuestId] = useState<string | null>(null);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [feedback, setFeedback] = useState<FeedbackView | null>(null);
+  const [pendingQuestDone, setPendingQuestDone] = useState<QuestDoneInfo | null>(
+    null,
+  );
+  const [questDone, setQuestDone] = useState<QuestDoneInfo | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [starting, setStarting] = useState(false);
 
@@ -107,42 +107,128 @@ export function PlayerShell({
   const idempotencyKeyRef = useRef<string | null>(null);
   const questionShownAtRef = useRef<number | null>(null);
 
-  const items = useMemo(
-    () => (playerView ? flattenView(playerView) : []),
+  const questList = useMemo(
+    () =>
+      playerView
+        ? playerView.chapters.flatMap((chapter) =>
+            chapter.quests.map((quest) => ({
+              quest,
+              chapterTitle: chapter.title,
+            })),
+          )
+        : [],
     [playerView],
+  );
+
+  const currentQuestEntry =
+    questList.find((entry) => entry.quest.id === currentQuestId) ?? null;
+
+  const questItems: PlayItem[] = useMemo(
+    () =>
+      currentQuestEntry
+        ? currentQuestEntry.quest.activities.map((activity) => ({
+            activityNodeId: activity.id,
+            questId: currentQuestEntry.quest.id,
+            questTitle: `${currentQuestEntry.chapterTitle} — ${currentQuestEntry.quest.title}`,
+            question: activity.question,
+          }))
+        : [],
+    [currentQuestEntry],
+  );
+
+  const plannedMaxScore = useMemo(
+    () =>
+      questList
+        .flatMap((entry) => entry.quest.activities)
+        .reduce((sum, activity) => sum + activity.question.points, 0),
+    [questList],
+  );
+  const plannedTotal = useMemo(
+    () =>
+      questList.reduce(
+        (sum, entry) => sum + entry.quest.activities.length,
+        0,
+      ),
+    [questList],
+  );
+  const correctCount = questStates.reduce((sum, s) => sum + s.correct, 0);
+
+  const enterQuest = useCallback(
+    (questId: string, view: PlayerGameView, answered: Set<string>) => {
+      const entry = view.chapters
+        .flatMap((chapter) => chapter.quests)
+        .find((quest) => quest.id === questId);
+      const firstUnanswered =
+        entry?.activities.findIndex(
+          (activity) => !answered.has(activity.id),
+        ) ?? 0;
+      setCurrentQuestId(questId);
+      setCurrentIndex(Math.max(0, firstUnanswered));
+      setFeedback(null);
+      setPendingQuestDone(null);
+      idempotencyKeyRef.current = null;
+      questionShownAtRef.current = Date.now();
+      setPhase("playing");
+    },
+    [],
+  );
+
+  /** Land on the right screen given fresh state (map for multi-quest games). */
+  const landAfterLoad = useCallback(
+    (
+      view: PlayerGameView,
+      states: QuestState[],
+      isCompleted: boolean,
+      answered: Set<string>,
+    ) => {
+      if (isCompleted) {
+        setPhase("complete");
+        return;
+      }
+      const quests = view.chapters.flatMap((chapter) => chapter.quests);
+      if (quests.length === 1 && quests[0]) {
+        enterQuest(quests[0].id, view, answered);
+        return;
+      }
+      setPhase("map");
+    },
+    [enterQuest],
   );
 
   const applySessionPayload = useCallback(
     (payload: {
       sessionId: string;
       playerView: PlayerGameView;
-      progress: ProgressState & {
+      progress: {
+        score: number;
+        xpEarned: number;
+        completed: boolean;
+        questStates: QuestState[];
         answered: { activityNodeId: string; isCorrect: boolean }[];
       };
     }) => {
-      setSessionId(payload.sessionId);
-      setPlayerView(payload.playerView);
-      setProgress(payload.progress);
-      setAnsweredIds(
-        new Set(payload.progress.answered.map((a) => a.activityNodeId)),
-      );
-      setCorrectCount(
-        payload.progress.answered.filter((a) => a.isCorrect).length,
-      );
-      const flat = flattenView(payload.playerView);
-      const answeredSet = new Set(
+      const answered = new Set(
         payload.progress.answered.map((a) => a.activityNodeId),
       );
-      const firstUnanswered = flat.findIndex(
-        (item) => !answeredSet.has(item.activityNodeId),
-      );
-      setCurrentIndex(firstUnanswered === -1 ? 0 : firstUnanswered);
+      setSessionId(payload.sessionId);
+      setPlayerView(payload.playerView);
+      setQuestStates(payload.progress.questStates);
+      setScore(payload.progress.score);
+      setXpEarned(payload.progress.xpEarned);
+      setCompleted(payload.progress.completed);
+      setAnsweredIds(answered);
       setFeedback(null);
+      setPendingQuestDone(null);
       idempotencyKeyRef.current = null;
       questionShownAtRef.current = Date.now();
-      setPhase(payload.progress.completed ? "complete" : "playing");
+      landAfterLoad(
+        payload.playerView,
+        payload.progress.questStates,
+        payload.progress.completed,
+        answered,
+      );
     },
-    [],
+    [landAfterLoad],
   );
 
   // Live mode: try to resume a stored session on mount.
@@ -184,8 +270,17 @@ export function PlayerShell({
 
   async function handleStart(displayName: string) {
     if (mode === "preview") {
-      setPhase("playing");
+      if (!previewDefinition || !playerView) {
+        return;
+      }
+      const states = computeQuestStates(
+        previewDefinition,
+        fullPlan(previewDefinition),
+        [],
+      );
+      setQuestStates(states);
       questionShownAtRef.current = Date.now();
+      landAfterLoad(playerView, states, false, new Set());
       return;
     }
     setStarting(true);
@@ -209,16 +304,11 @@ export function PlayerShell({
     }
   }
 
-  function recordAnswer(item: PlayItem, view: FeedbackView) {
-    setAnsweredIds((previous) => new Set(previous).add(item.activityNodeId));
-    if (view.isCorrect) {
-      setCorrectCount((count) => count + 1);
-    }
-    setFeedback(view);
-  }
-
-  async function handleSubmit(answer: LearnerAnswer) {
-    const item = items[currentIndex];
+  async function handleSubmit(
+    answer: LearnerAnswer,
+    meta: { hintUsed: boolean },
+  ) {
+    const item = questItems[currentIndex];
     if (!item || submitting) {
       return;
     }
@@ -231,7 +321,10 @@ export function PlayerShell({
         .flatMap((chapter) => chapter.quests)
         .flatMap((quest) => quest.activities)
         .find((activity) => activity.id === item.activityNodeId);
-      if (!node) {
+      const questNode = previewDefinition.chapters
+        .flatMap((chapter) => chapter.quests)
+        .find((quest) => quest.id === item.questId);
+      if (!node || !questNode) {
         return;
       }
       const grade = gradeAnswer(node.question.content, answer, node.question.points);
@@ -239,14 +332,43 @@ export function PlayerShell({
         toast.error(grade.reason);
         return;
       }
-      const answeredCount = progress.answeredCount + 1;
-      setProgress((previous) => ({
-        ...previous,
-        score: previous.score + grade.pointsAwarded,
-        answeredCount,
-        completed: answeredCount >= previous.totalActivities,
-      }));
-      recordAnswer(item, {
+      const plan = fullPlan(previewDefinition);
+      const nextResponses = [
+        ...previewResponses,
+        { activityNodeId: item.activityNodeId, isCorrect: grade.isCorrect },
+      ];
+      const statesBefore = computeQuestStates(
+        previewDefinition,
+        plan,
+        previewResponses,
+      );
+      const statesAfter = computeQuestStates(
+        previewDefinition,
+        plan,
+        nextResponses,
+      );
+      const wasSatisfied = statesBefore.find(
+        (s) => s.questId === item.questId,
+      )?.satisfied;
+      const isSatisfied = statesAfter.find(
+        (s) => s.questId === item.questId,
+      )?.satisfied;
+      const becameSatisfied = !wasSatisfied && Boolean(isSatisfied);
+
+      setPreviewResponses(nextResponses);
+      setQuestStates(statesAfter);
+      setScore((previous) => previous + grade.pointsAwarded);
+      if (becameSatisfied) {
+        setXpEarned((previous) => previous + questNode.xpReward);
+        setPendingQuestDone({
+          questId: item.questId,
+          title: questNode.title,
+          xpAwarded: questNode.xpReward,
+        });
+      }
+      setCompleted(allQuestsSatisfied(statesAfter));
+      setAnsweredIds((previous) => new Set(previous).add(item.activityNodeId));
+      setFeedback({
         isCorrect: grade.isCorrect,
         correctness: grade.correctness,
         pointsAwarded: grade.pointsAwarded,
@@ -273,6 +395,7 @@ export function PlayerShell({
           questionVersionId: item.question.questionVersionId,
           answer,
           responseTimeMs: Math.max(1, Date.now() - shownAt),
+          hintUsed: meta.hintUsed,
         }),
       });
 
@@ -298,8 +421,13 @@ export function PlayerShell({
       }
 
       const result = await response.json();
-      setProgress(result.progress);
-      recordAnswer(item, {
+      setQuestStates(result.progress.questStates);
+      setScore(result.progress.score);
+      setXpEarned(result.progress.xpEarned);
+      setCompleted(result.progress.completed);
+      setAnsweredIds((previous) => new Set(previous).add(item.activityNodeId));
+      setPendingQuestDone(result.questJustSatisfied);
+      setFeedback({
         isCorrect: result.isCorrect,
         correctness: result.correctness,
         pointsAwarded: result.pointsAwarded,
@@ -319,22 +447,40 @@ export function PlayerShell({
     idempotencyKeyRef.current = null;
     questionShownAtRef.current = Date.now();
 
-    const nextIndex = items.findIndex(
-      (item, index) =>
-        index > currentIndex && !answeredIds.has(item.activityNodeId),
-    );
-    const anyUnanswered = items.findIndex(
-      (item) => !answeredIds.has(item.activityNodeId),
-    );
-
-    if (progress.completed || (nextIndex === -1 && anyUnanswered === -1)) {
-      setPhase("complete");
-      if (mode === "live") {
+    if (pendingQuestDone) {
+      setQuestDone(pendingQuestDone);
+      setPendingQuestDone(null);
+      setPhase("questDone");
+      if (mode === "live" && completed) {
         window.localStorage.removeItem(storageKey);
       }
       return;
     }
-    setCurrentIndex(nextIndex === -1 ? anyUnanswered : nextIndex);
+
+    const nextIndex = questItems.findIndex(
+      (item, index) =>
+        index > currentIndex && !answeredIds.has(item.activityNodeId),
+    );
+    if (nextIndex >= 0) {
+      setCurrentIndex(nextIndex);
+      return;
+    }
+    // Defensive: no unanswered questions but the quest is not satisfied —
+    // fall back to the map rather than a dead end.
+    setPhase(questList.length === 1 ? "complete" : "map");
+  }
+
+  function handleQuestDoneContinue() {
+    setQuestDone(null);
+    if (completed) {
+      setPhase("complete");
+      return;
+    }
+    if (questList.length === 1) {
+      setPhase("complete");
+      return;
+    }
+    setPhase("map");
   }
 
   function handleReplay() {
@@ -343,24 +489,30 @@ export function PlayerShell({
       setSessionId(null);
     }
     setAnsweredIds(new Set());
-    setCorrectCount(0);
+    setPreviewResponses([]);
+    setQuestStates([]);
+    setScore(0);
+    setXpEarned(0);
+    setCompleted(false);
+    setCurrentQuestId(null);
     setCurrentIndex(0);
     setFeedback(null);
-    setProgress({
-      score: 0,
-      xpEarned: 0,
-      answeredCount: 0,
-      totalActivities: intro.totals.activities,
-      completed: false,
-    });
+    setPendingQuestDone(null);
+    setQuestDone(null);
     setPhase("start");
   }
 
-  const currentItem = items[currentIndex];
-  const progressPercent =
-    progress.totalActivities > 0
-      ? Math.round((progress.answeredCount / progress.totalActivities) * 100)
+  const currentItem = questItems[currentIndex];
+  const currentQuestState =
+    questStates.find((state) => state.questId === currentQuestId) ?? null;
+  const questProgressPercent =
+    currentQuestState && currentQuestState.planned > 0
+      ? Math.round(
+          (currentQuestState.answered / currentQuestState.planned) * 100,
+        )
       : 0;
+
+  const nextLabel = pendingQuestDone ? "Continue" : "Next";
 
   return (
     <div className={`flex min-h-screen flex-col ${theme.shellClass}`}>
@@ -373,31 +525,31 @@ export function PlayerShell({
             </span>
           ) : (
             <span className="text-sm opacity-80">
-              {theme.xpLabel}: {progress.xpEarned}
+              {theme.xpLabel}: {xpEarned}
             </span>
           )}
         </header>
       ) : null}
 
-      {phase === "playing" ? (
+      {phase === "playing" && currentQuestState ? (
         <div className="px-4 pb-2">
           <div
             role="progressbar"
-            aria-valuenow={progress.answeredCount}
+            aria-valuenow={currentQuestState.answered}
             aria-valuemin={0}
-            aria-valuemax={progress.totalActivities}
-            aria-label="Questions answered"
+            aria-valuemax={currentQuestState.planned}
+            aria-label={`Questions answered in ${currentQuestState.title}`}
             className="mx-auto h-2 w-full max-w-xl overflow-hidden rounded-full bg-black/10 dark:bg-white/10"
           >
             <div
               className={`h-full transition-all ${theme.accentClass}`}
-              style={{ width: `${progressPercent}%` }}
+              style={{ width: `${questProgressPercent}%` }}
             />
           </div>
         </div>
       ) : null}
 
-      <main className="flex flex-1 items-center justify-center p-4">
+      <main className="flex flex-1 items-start justify-center overflow-y-auto p-4 sm:items-center">
         {phase === "loading" ? (
           <p role="status" className="text-sm opacity-70">
             Loading…
@@ -410,10 +562,21 @@ export function PlayerShell({
             description={intro.description}
             subject={intro.subject}
             audience={intro.audience}
-            questionCount={intro.totals.activities}
+            questionCount={plannedTotal || intro.totals.activities}
             theme={theme}
             starting={starting}
             onStart={handleStart}
+          />
+        ) : null}
+
+        {phase === "map" && playerView ? (
+          <QuestMap
+            view={playerView}
+            questStates={questStates}
+            theme={theme}
+            onEnterQuest={(questId) =>
+              enterQuest(questId, playerView, answeredIds)
+            }
           />
         ) : null}
 
@@ -423,24 +586,42 @@ export function PlayerShell({
             question={currentItem.question}
             questTitle={currentItem.questTitle}
             index={currentIndex}
-            total={items.length}
+            total={questItems.length}
             feedback={feedback}
             submitting={submitting}
-            isLast={progress.answeredCount >= progress.totalActivities}
+            nextLabel={nextLabel}
             theme={theme}
             onSubmit={handleSubmit}
             onNext={handleNext}
           />
         ) : null}
 
+        {phase === "questDone" && questDone ? (
+          <QuestDoneScreen
+            questTitle={questDone.title}
+            xpAwarded={questDone.xpAwarded}
+            correct={
+              questStates.find((s) => s.questId === questDone.questId)
+                ?.correct ?? 0
+            }
+            planned={
+              questStates.find((s) => s.questId === questDone.questId)
+                ?.planned ?? 0
+            }
+            gameCompleted={completed || questList.length === 1}
+            theme={theme}
+            onContinue={handleQuestDoneContinue}
+          />
+        ) : null}
+
         {phase === "complete" ? (
           <CompletionScreen
             title={intro.title}
-            score={progress.score}
-            maxScore={intro.totals.maxScore}
+            score={score}
+            maxScore={plannedMaxScore || intro.totals.maxScore}
             correctCount={correctCount}
-            totalQuestions={progress.totalActivities}
-            xpEarned={progress.xpEarned}
+            totalQuestions={plannedTotal || intro.totals.activities}
+            xpEarned={xpEarned}
             theme={theme}
             onReplay={handleReplay}
           />

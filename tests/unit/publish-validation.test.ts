@@ -19,6 +19,7 @@ function validDraft(): DraftGameForValidation {
           {
             id: "q1",
             title: "Quest 1",
+            encounterConfig: null,
             activities: [
               {
                 id: "act1",
@@ -117,6 +118,33 @@ describe("validateGameForPublish", () => {
       shuffleOptions: true,
     };
     expect(codes(draft)).toContain("INVALID_CONTENT");
+  });
+
+  it("flags encounter configs that ask for more questions than exist", () => {
+    const draft = validDraft();
+    draft.chapters[0]!.quests[0]!.encounterConfig = {
+      questionCount: 5,
+      requiredCorrect: null,
+    };
+    expect(codes(draft)).toContain("ENCOUNTER_TOO_FEW_QUESTIONS");
+  });
+
+  it("flags unreachable requiredCorrect", () => {
+    const draft = validDraft();
+    draft.chapters[0]!.quests[0]!.encounterConfig = {
+      questionCount: null,
+      requiredCorrect: 2, // only 1 question in the quest
+    };
+    expect(codes(draft)).toContain("ENCOUNTER_UNREACHABLE");
+  });
+
+  it("accepts a satisfiable encounter config", () => {
+    const draft = validDraft();
+    draft.chapters[0]!.quests[0]!.encounterConfig = {
+      questionCount: 1,
+      requiredCorrect: 1,
+    };
+    expect(validateGameForPublish(draft)).toEqual([]);
   });
 
   it("flags non-positive points", () => {

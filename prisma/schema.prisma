@@ -180,6 +180,8 @@ model Quest {
   description String @default("")
   orderIndex  Int
   xpReward    Int    @default(50)
+  // { questionCount: number|null, requiredCorrect: number|null } — Zod-validated.
+  encounterConfig Json?
 
   chapter    Chapter    @relation(fields: [chapterId], references: [id], onDelete: Cascade)
   activities Activity[]
@@ -227,6 +229,8 @@ model Question {
   type                QuestionType
   stem                String
   explanation         String?
+  // Optional on-demand hint shown to learners before answering.
+  hint                String?
   // 1..5, enforced by Zod at the boundary.
   difficulty          Int            @default(2)
   points              Int            @default(10)
@@ -302,6 +306,9 @@ model GameSession {
   answeredCount   Int           @default(0)
   // Denormalized from the snapshot at session start.
   totalActivities Int
+  // Per-session encounter plan: { [questNodeId]: activityNodeId[] } — the
+  // (possibly random) subset of activities this session plays per quest.
+  activityPlan    Json?
   startedAt       DateTime      @default(now())
   completedAt     DateTime?
   lastActivityAt  DateTime      @default(now())
@@ -329,6 +336,7 @@ model QuestionResponse {
   isCorrect         Boolean
   pointsAwarded     Int
   responseTimeMs    Int?
+  hintUsed          Boolean  @default(false)
   idempotencyKey    String
   createdAt         DateTime @default(now())
 

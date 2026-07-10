@@ -21,7 +21,13 @@ import {
 } from "@/modules/questions/bank-actions";
 import { QUESTION_TYPE_LABELS } from "@/modules/questions/content-schemas";
 
-export function AddFromBankDialog({ gameId }: { gameId: string }) {
+export function AddFromBankDialog({
+  gameId,
+  questId,
+}: {
+  gameId: string;
+  questId?: string;
+}) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [questions, setQuestions] = useState<AttachableQuestion[] | null>(null);
@@ -56,7 +62,7 @@ export function AddFromBankDialog({ gameId }: { gameId: string }) {
   async function handleAttach(questionId: string) {
     setAttaching(questionId);
     try {
-      const result = await attachQuestionAction({ gameId, questionId });
+      const result = await attachQuestionAction({ gameId, questionId, questId });
       if (!result.ok) {
         toast.error(result.error);
         return;
@@ -74,7 +80,7 @@ export function AddFromBankDialog({ gameId }: { gameId: string }) {
 
   return (
     <>
-      <Button variant="outline" onClick={() => setOpen(true)}>
+      <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
         From bank
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>

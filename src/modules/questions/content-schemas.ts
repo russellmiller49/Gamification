@@ -230,6 +230,7 @@ export const questionSnapshotSchema = z
     type: z.enum(QUESTION_TYPES),
     stem: z.string().min(1),
     explanation: z.string().nullable(),
+    hint: z.string().nullable().default(null),
     difficulty: z.number().int().min(1).max(5),
     points: z.number().int().min(1),
     image: questionImageSchema.nullable().default(null),

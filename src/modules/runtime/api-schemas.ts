@@ -16,7 +16,10 @@ export const submitResponseSchema = z.object({
   // (per snapshot) inside the runtime service.
   answer: z.unknown(),
   responseTimeMs: z.number().int().positive().optional(),
+  hintUsed: z.boolean().default(false),
 });
 
 export type StartSessionInput = z.infer<typeof startSessionSchema>;
-export type SubmitResponseInput = z.infer<typeof submitResponseSchema>;
+// Input side: hintUsed may be omitted (defaults to false at parse time and
+// in the service), which keeps direct service callers (tests) ergonomic.
+export type SubmitResponseInput = z.input<typeof submitResponseSchema>;

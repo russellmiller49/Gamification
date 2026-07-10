@@ -56,6 +56,7 @@ export interface EditorQuestion {
   type: QuestionTypeKey;
   stem: string;
   explanation: string | null;
+  hint: string | null;
   difficulty: number;
   points: number;
   tags: string[];
@@ -74,8 +75,9 @@ const DIFFICULTY_LABELS: Record<number, string> = {
 interface QuestionEditorDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** Where a NEW question goes: attach to a game or file into a bank. */
-  target: { gameId: string } | { bankId: string };
+  /** Where a NEW question goes: attach to a game (optionally a specific
+   * quest) or file into a bank. */
+  target: { gameId: string; questId?: string } | { bankId: string };
   question?: EditorQuestion | null;
   onSaved: () => void;
 }
@@ -121,6 +123,7 @@ export function QuestionEditorDialog({
   );
   const [stem, setStem] = useState(question?.stem ?? "");
   const [explanation, setExplanation] = useState(question?.explanation ?? "");
+  const [hint, setHint] = useState(question?.hint ?? "");
   const [difficulty, setDifficulty] = useState(question?.difficulty ?? 2);
   const [points, setPoints] = useState(question?.points ?? 10);
   const [image, setImage] = useState<QuestionImage | null>(
@@ -141,6 +144,7 @@ export function QuestionEditorDialog({
     const core = {
       stem,
       explanation,
+      hint,
       difficulty,
       points,
       tags: question?.tags ?? [],
@@ -237,6 +241,21 @@ export function QuestionEditorDialog({
               rows={2}
               value={explanation}
               onChange={(event) => setExplanation(event.target.value)}
+            />
+          </div>
+
+          <div className="space-y-1">
+            <Label htmlFor="question-hint">
+              Hint{" "}
+              <span className="font-normal text-muted-foreground">
+                (learners can reveal it before answering)
+              </span>
+            </Label>
+            <Textarea
+              id="question-hint"
+              rows={2}
+              value={hint}
+              onChange={(event) => setHint(event.target.value)}
             />
           </div>
 

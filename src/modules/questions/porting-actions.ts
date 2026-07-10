@@ -73,6 +73,7 @@ export async function importQuestionsAction(
           stem: question.stem,
           explanation:
             question.explanation.length > 0 ? question.explanation : null,
+          hint: question.hint.length > 0 ? question.hint : null,
           difficulty: question.difficulty,
           points: question.points,
           image: null,
@@ -85,6 +86,7 @@ export async function importQuestionsAction(
             type: snapshot.type,
             stem: snapshot.stem,
             explanation: snapshot.explanation,
+            hint: snapshot.hint,
             difficulty: snapshot.difficulty,
             points: snapshot.points,
             tags: question.tags,

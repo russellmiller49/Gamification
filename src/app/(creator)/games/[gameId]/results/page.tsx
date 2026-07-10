@@ -121,6 +121,7 @@ export default async function ResultsPage({
                   <TableHead className="text-right">Attempts</TableHead>
                   <TableHead className="text-right">Correct</TableHead>
                   <TableHead className="text-right">Correct rate</TableHead>
+                  <TableHead className="text-right">Hints used</TableHead>
                   <TableHead>Most common wrong answer</TableHead>
                 </TableRow>
               </TableHeader>
@@ -140,6 +141,7 @@ export default async function ResultsPage({
                     <TableCell className="text-right">
                       {percent(stats.correctRate)}
                     </TableCell>
+                    <TableCell className="text-right">{stats.hintUses}</TableCell>
                     <TableCell className="max-w-xs">
                       <span className="line-clamp-1 text-muted-foreground">
                         {stats.topDistractor ?? "—"}

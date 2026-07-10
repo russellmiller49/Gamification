@@ -131,6 +131,7 @@ export const questionImageInputSchema = z
 export const questionCoreSchema = z.object({
   stem: z.string().trim().min(1, "Question text is required").max(2000),
   explanation: z.string().trim().max(2000).default(""),
+  hint: z.string().trim().max(500).default(""),
   difficulty: z.number().int().min(1).max(5).default(2),
   points: z.number().int().min(1).max(1000).default(10),
   tags: z.array(z.string().trim().min(1).max(40)).max(10).default([]),
@@ -144,6 +145,8 @@ export const createQuestionSchema = questionCoreSchema
     // attached to the game) or a bank (authoring from the bank library).
     gameId: z.cuid().optional(),
     bankId: z.cuid().optional(),
+    // With gameId: which quest to attach to (defaults to the first quest).
+    questId: z.cuid().optional(),
   })
   .refine((d) => Boolean(d.gameId) !== Boolean(d.bankId), {
     message: "Provide either gameId or bankId",
@@ -160,6 +163,7 @@ export type UpdateQuestionInput = z.infer<typeof updateQuestionSchema>;
 export const attachQuestionSchema = z.object({
   gameId: z.cuid(),
   questionId: z.cuid(),
+  questId: z.cuid().optional(),
 });
 
 export const detachQuestionSchema = z.object({

@@ -35,6 +35,8 @@ export interface PlayerQuestion {
   versionNumber: number;
   type: QuestionTypeKey;
   stem: string;
+  /** Deliberately available pre-answer — learners reveal it on demand. */
+  hint: string | null;
   difficulty: number;
   points: number;
   /** Resolved to a signed URL by the runtime service when an image exists. */
@@ -58,6 +60,8 @@ export interface PlayerQuest {
   description: string;
   order: number;
   xpReward: number;
+  /** Correct answers that clear the quest early (null = answer everything). */
+  requiredCorrect: number | null;
   activities: PlayerActivity[];
 }
 
@@ -79,7 +83,7 @@ export interface PlayerGameView {
  * Deterministic per-session shuffling: the same session always sees the same
  * order (stable across refreshes) while different sessions differ.
  */
-function seededShuffle<T>(items: T[], seedText: string): T[] {
+export function seededShuffle<T>(items: T[], seedText: string): T[] {
   let seed = 2166136261;
   for (let i = 0; i < seedText.length; i += 1) {
     seed ^= seedText.charCodeAt(i);
@@ -195,6 +199,7 @@ export function toPlayerView(
         description: quest.description,
         order: quest.order,
         xpReward: quest.xpReward,
+        requiredCorrect: quest.encounter.requiredCorrect,
         activities: quest.activities.map((activity) => ({
           id: activity.id,
           type: activity.type,
@@ -205,6 +210,7 @@ export function toPlayerView(
             versionNumber: activity.question.versionNumber,
             type: activity.question.type,
             stem: activity.question.stem,
+            hint: activity.question.hint,
             difficulty: activity.question.difficulty,
             points: activity.question.points,
             imageUrl: null,

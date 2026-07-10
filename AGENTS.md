@@ -34,3 +34,10 @@ Educational game builder platform. Read README.md for product/architecture. Key 
 5. Player projection case in `runtime/player-view.ts` — strip ALL grading data; shuffle anything whose order/pairing encodes the answer (use `shuffleAvoidingIdentity`).
 6. Editor component in `components/editor/TypeEditors.tsx` + dialog case; player input + feedback case in `runtime/components/QuestionCard.tsx`.
 7. Unit tests: grading + player-view leak checks; extend the multi-type integration test.
+
+## Phase 3 runtime model (encounters)
+- Draft structure edits live in `games/outline-service.ts`; the builder UI is `BuilderOutline.tsx` (dnd-kit; keyboard: focus handle, Space to lift, arrows).
+- Per-quest `encounterConfig` (`games/encounter.ts`): `questionCount` (random subset per session) + `requiredCorrect` (early clear; NEVER blocks — answering all planned always satisfies).
+- Sessions store an `activityPlan` (seeded by session id in `runtime/plan.ts`); submissions outside the plan are rejected; the player view is plan-filtered.
+- Quest satisfaction/XP/completion are recomputed per submission via `computeQuestStates` — XP is a transition award (unsatisfied → satisfied).
+- e2e note: `test:e2e` runs on port 3210 (3001 is squatted by an external process on this machine) and pre-kills stale listeners; Playwright boots webServer BEFORE globalSetup, so never kill ports inside globalSetup.

@@ -177,6 +177,8 @@ async function main(): Promise<void> {
     const { createGame } = await import("../src/modules/games/service");
     const { createQuestion } = await import("../src/modules/questions/service");
     const { publishGame } = await import("../src/modules/publishing/service");
+    const { createChapter, createQuest, updateChapter, updateQuest } =
+      await import("../src/modules/games/outline-service");
 
     const game = await createGame(creator.id, {
       title: "Orbit Lab",
@@ -187,9 +189,41 @@ async function main(): Promise<void> {
       themeKey: "deep-space",
     });
 
+    // Structure: two chapters, the second quest clears early at 2 correct.
+    const defaultChapter = await prisma.chapter.findFirstOrThrow({
+      where: { gameId: game.id },
+    });
+    const launchQuest = await prisma.quest.findFirstOrThrow({
+      where: { chapterId: defaultChapter.id },
+    });
+    await updateChapter(creator.id, defaultChapter.id, {
+      title: "Launch Pad",
+      description: "Systems check before departure.",
+    });
+    await updateQuest(creator.id, launchQuest.id, {
+      title: "Systems Check",
+      description: "Four quick checks across the basics.",
+      xpReward: 40,
+      encounterConfig: { questionCount: null, requiredCorrect: null },
+    });
+    const deepSpace = await createChapter(creator.id, game.id, "Deep Space");
+    await updateChapter(creator.id, deepSpace.id, {
+      title: "Deep Space",
+      description: "Specimens and star charts.",
+    });
+    const labQuest = await createQuest(creator.id, deepSpace.id, "Specimen Lab");
+    await updateQuest(creator.id, labQuest.id, {
+      title: "Specimen Lab",
+      description: "Clear the lab with two correct analyses.",
+      xpReward: 60,
+      encounterConfig: { questionCount: null, requiredCorrect: 2 },
+    });
+
     const questions: {
       stem: string;
       explanation: string;
+      hint?: string;
+      quest?: "lab";
       points: number;
       typePayload: AuthorContent;
     }[] = [
@@ -241,6 +275,7 @@ async function main(): Promise<void> {
       {
         stem: "At what temperature does water boil at sea level (in °C)?",
         explanation: "100 °C at one standard atmosphere.",
+        hint: "It is a nice round number on the Celsius scale.",
         points: 10,
         typePayload: {
           kind: "NUMERIC",
@@ -253,6 +288,8 @@ async function main(): Promise<void> {
       {
         stem: "What is the chemical symbol for gold?",
         explanation: "From the Latin *aurum*.",
+        hint: "Think of the Latin name, *aurum*.",
+        quest: "lab",
         points: 5,
         typePayload: {
           kind: "SHORT_TEXT",
@@ -263,6 +300,7 @@ async function main(): Promise<void> {
       {
         stem: "Order the inner planets from closest to farthest from the sun.",
         explanation: "Mercury → Venus → Earth → Mars.",
+        quest: "lab",
         points: 15,
         typePayload: {
           kind: "ORDERING",
@@ -277,6 +315,7 @@ async function main(): Promise<void> {
       {
         stem: "Match each organ to its primary function.",
         explanation: "",
+        quest: "lab",
         points: 15,
         typePayload: {
           kind: "MATCHING",
@@ -293,8 +332,10 @@ async function main(): Promise<void> {
     for (const question of questions) {
       await createQuestion(creator.id, {
         gameId: game.id,
+        questId: question.quest === "lab" ? labQuest.id : launchQuest.id,
         stem: question.stem,
         explanation: question.explanation,
+        hint: question.hint ?? "",
         difficulty: 2,
         points: question.points,
         tags: ["science"],

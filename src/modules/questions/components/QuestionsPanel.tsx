@@ -4,6 +4,11 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 
+import {
+  DragHandle,
+  SortableItem,
+  SortableList,
+} from "@/components/sortable-list";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -13,7 +18,15 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import type { EncounterConfig } from "@/modules/games/encounter";
+import {
+  deleteQuestAction,
+  moveActivityAction,
+  reorderActivitiesAction,
+} from "@/modules/games/outline-actions";
+import { QuestSettingsDialog } from "@/modules/games/components/QuestSettingsDialog";
 import { detachQuestionAction } from "@/modules/questions/actions";
+import { AddFromBankDialog } from "@/modules/questions/components/AddFromBankDialog";
 import {
   QuestionEditorDialog,
   type EditorQuestion,
@@ -22,9 +35,15 @@ import { QUESTION_TYPE_LABELS } from "@/modules/questions/content-schemas";
 
 interface QuestionsPanelProps {
   gameId: string;
-  questions: EditorQuestion[];
-  /** Rendered inside the header actions area (e.g. the from-bank picker). */
-  extraActions?: React.ReactNode;
+  quest: {
+    id: string;
+    title: string;
+    description: string;
+    xpReward: number;
+    encounterConfig: EncounterConfig;
+  };
+  entries: { activityId: string; question: EditorQuestion }[];
+  allQuests: { id: string; title: string; chapterTitle: string }[];
 }
 
 function answerSummary(question: EditorQuestion): string {
@@ -59,26 +78,34 @@ function answerSummary(question: EditorQuestion): string {
 
 export function QuestionsPanel({
   gameId,
-  questions,
-  extraActions,
+  quest,
+  entries,
+  allQuests,
 }: QuestionsPanelProps) {
   const router = useRouter();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<EditorQuestion | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  const otherQuests = allQuests.filter((q) => q.id !== quest.id);
+  const encounterBits: string[] = [];
+  if (quest.encounterConfig.questionCount !== null) {
+    encounterBits.push(`asks ${quest.encounterConfig.questionCount} random`);
+  }
+  if (quest.encounterConfig.requiredCorrect !== null) {
+    encounterBits.push(
+      `clears at ${quest.encounterConfig.requiredCorrect} correct`,
+    );
+  }
 
   function openCreate() {
     setEditing(null);
     setDialogOpen(true);
   }
 
-  function openEdit(question: EditorQuestion) {
-    setEditing(question);
-    setDialogOpen(true);
-  }
-
   async function handleRemove(question: EditorQuestion) {
     const confirmed = window.confirm(
-      "Remove this question from the game? It stays in your question bank, and published versions keep their copy.",
+      "Remove this question from the game? It stays in your question bank.",
     );
     if (!confirmed) {
       return;
@@ -95,70 +122,175 @@ export function QuestionsPanel({
     router.refresh();
   }
 
+  async function handleMove(activityId: string, targetQuestId: string) {
+    const result = await moveActivityAction({
+      gameId,
+      activityId,
+      targetQuestId,
+    });
+    if (!result.ok) {
+      toast.error(result.error);
+      return;
+    }
+    toast.success("Question moved");
+    router.refresh();
+  }
+
   return (
     <Card>
-      <CardHeader className="flex flex-row items-start justify-between gap-4">
-        <div>
-          <CardTitle>Questions</CardTitle>
+      <CardHeader className="space-y-3">
+        <div className="min-w-0">
+          <CardTitle>{quest.title}</CardTitle>
           <CardDescription>
-            Learners meet these in order. Seven question types are available;
-            questions also live in your bank for reuse across games.
+            {entries.length} {entries.length === 1 ? "question" : "questions"} ·{" "}
+            {quest.xpReward} XP
+            {encounterBits.length > 0 ? ` · ${encounterBits.join(" · ")}` : ""}
           </CardDescription>
         </div>
-        <div className="flex shrink-0 gap-2">
-          {extraActions}
-          <Button onClick={openCreate}>Add question</Button>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setSettingsOpen(true)}
+          >
+            Quest settings
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              if (
+                window.confirm(
+                  `Delete quest "${quest.title}"? Its questions stay in your bank.`,
+                )
+              ) {
+                void deleteQuestAction({ gameId, questId: quest.id }).then(
+                  (result) => {
+                    if (!result.ok) {
+                      toast.error(result.error);
+                      return;
+                    }
+                    toast.success("Quest deleted");
+                    router.refresh();
+                  },
+                );
+              }
+            }}
+          >
+            Delete quest
+          </Button>
+          <AddFromBankDialog gameId={gameId} questId={quest.id} />
+          <Button size="sm" onClick={openCreate}>
+            Add question
+          </Button>
         </div>
       </CardHeader>
       <CardContent>
-        {questions.length === 0 ? (
+        {entries.length === 0 ? (
           <p className="rounded-md border border-dashed p-6 text-center text-sm text-muted-foreground">
-            No questions yet. Add at least one before publishing.
+            No questions in this quest yet.
           </p>
         ) : (
-          <ol className="space-y-3">
-            {questions.map((question, index) => (
-              <li
-                key={question.id}
-                className="flex flex-col gap-2 rounded-lg border p-4 sm:flex-row sm:items-start sm:justify-between"
-              >
-                <div className="min-w-0 space-y-1">
-                  <p className="font-medium">
-                    <span className="mr-2 text-muted-foreground">
-                      {index + 1}.
-                    </span>
-                    {question.stem}
-                  </p>
-                  <p className="truncate text-sm text-muted-foreground">
-                    {answerSummary(question)}
-                  </p>
-                  <div className="flex flex-wrap gap-2 pt-1">
-                    <Badge>{QUESTION_TYPE_LABELS[question.type]}</Badge>
-                    <Badge variant="secondary">{question.points} pts</Badge>
-                    <Badge variant="outline">
-                      Difficulty {question.difficulty}/5
-                    </Badge>
-                  </div>
-                </div>
-                <div className="flex shrink-0 gap-2">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => openEdit(question)}
-                  >
-                    Edit
-                  </Button>
-                  <Button
-                    variant="destructive"
-                    size="sm"
-                    onClick={() => handleRemove(question)}
-                  >
-                    Remove
-                  </Button>
-                </div>
-              </li>
-            ))}
-          </ol>
+          <SortableList
+            ids={entries.map((entry) => entry.activityId)}
+            onReorder={(orderedActivityIds) =>
+              void reorderActivitiesAction({
+                gameId,
+                questId: quest.id,
+                orderedActivityIds,
+              }).then((result) => {
+                if (!result.ok) {
+                  toast.error(result.error);
+                  return;
+                }
+                router.refresh();
+              })
+            }
+          >
+            <ol className="space-y-3">
+              {entries.map((entry, index) => (
+                <SortableItem
+                  key={entry.activityId}
+                  id={entry.activityId}
+                  className="list-none"
+                >
+                  {(handle) => (
+                    <li className="space-y-2 rounded-lg border p-4">
+                      <div className="flex min-w-0 items-start gap-2">
+                        <DragHandle
+                          handle={handle}
+                          label={`Reorder question ${index + 1}`}
+                        />
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <p className="font-medium">
+                            <span className="mr-2 text-muted-foreground">
+                              {index + 1}.
+                            </span>
+                            {entry.question.stem}
+                          </p>
+                          <p className="truncate text-sm text-muted-foreground">
+                            {answerSummary(entry.question)}
+                          </p>
+                          <div className="flex flex-wrap gap-2 pt-1">
+                            <Badge>
+                              {QUESTION_TYPE_LABELS[entry.question.type]}
+                            </Badge>
+                            <Badge variant="secondary">
+                              {entry.question.points} pts
+                            </Badge>
+                            <Badge variant="outline">
+                              Difficulty {entry.question.difficulty}/5
+                            </Badge>
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 pl-8">
+                        {otherQuests.length > 0 ? (
+                          <select
+                            aria-label={`Move question ${index + 1} to another quest`}
+                            value=""
+                            onChange={(event) => {
+                              if (event.target.value) {
+                                void handleMove(
+                                  entry.activityId,
+                                  event.target.value,
+                                );
+                              }
+                            }}
+                            className="h-8 rounded-md border bg-background px-2 text-sm"
+                          >
+                            <option value="">Move to…</option>
+                            {otherQuests.map((other) => (
+                              <option key={other.id} value={other.id}>
+                                {other.chapterTitle} / {other.title}
+                              </option>
+                            ))}
+                          </select>
+                        ) : null}
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => {
+                            setEditing(entry.question);
+                            setDialogOpen(true);
+                          }}
+                        >
+                          Edit
+                        </Button>
+                        <Button
+                          variant="destructive"
+                          size="sm"
+                          onClick={() => handleRemove(entry.question)}
+                        >
+                          Remove
+                        </Button>
+                      </div>
+                    </li>
+                  )}
+                </SortableItem>
+              ))}
+            </ol>
+          </SortableList>
         )}
       </CardContent>
 
@@ -167,12 +299,28 @@ export function QuestionsPanel({
           key={editing?.id ?? "new"}
           open={dialogOpen}
           onOpenChange={setDialogOpen}
-          target={{ gameId }}
+          target={{ gameId, questId: quest.id }}
           question={editing}
           onSaved={() => {
             setDialogOpen(false);
             router.refresh();
           }}
+        />
+      ) : null}
+
+      {settingsOpen ? (
+        <QuestSettingsDialog
+          gameId={gameId}
+          quest={{
+            id: quest.id,
+            title: quest.title,
+            description: quest.description,
+            xpReward: quest.xpReward,
+            encounterConfig: quest.encounterConfig,
+            questionTotal: entries.length,
+          }}
+          open={settingsOpen}
+          onOpenChange={setSettingsOpen}
         />
       ) : null}
     </Card>

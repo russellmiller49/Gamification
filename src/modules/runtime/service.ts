@@ -14,6 +14,16 @@ import {
   revealFor,
   type AnswerReveal,
 } from "@/modules/runtime/grading";
+import {
+  allQuestsSatisfied,
+  buildActivityPlan,
+  computeQuestStates,
+  filterViewToPlan,
+  parseActivityPlan,
+  planTotal,
+  type ActivityPlan,
+  type QuestState,
+} from "@/modules/runtime/plan";
 import { toPlayerView, type PlayerGameView } from "@/modules/runtime/player-view";
 
 export interface AnsweredItem {
@@ -33,6 +43,7 @@ export interface SessionProgress {
   answeredCount: number;
   totalActivities: number;
   completed: boolean;
+  questStates: QuestState[];
   answered: AnsweredItem[];
 }
 
@@ -50,6 +61,8 @@ export interface SubmitResult {
   pointsAwarded: number;
   reveal: AnswerReveal;
   explanation: string | null;
+  /** Set when this response completed its quest (XP just awarded). */
+  questJustSatisfied: { questId: string; title: string; xpAwarded: number } | null;
   progress: Omit<SessionProgress, "answered">;
 }
 
@@ -91,11 +104,10 @@ function assertSessionAccess(
   }
 }
 
-function buildProgress(
-  session: GameSession,
+function buildAnswered(
   definition: GameDefinition,
   responses: QuestionResponse[],
-): SessionProgress {
+): AnsweredItem[] {
   const answered: AnsweredItem[] = [];
   for (const response of responses) {
     const found = findActivityNode(definition, response.activityNodeId);
@@ -111,13 +123,20 @@ function buildProgress(
       explanation: found.activity.question.explanation,
     });
   }
+  return answered;
+}
+
+function progressOf(
+  session: GameSession,
+  states: QuestState[],
+): Omit<SessionProgress, "answered"> {
   return {
     score: session.score,
     xpEarned: session.xpEarned,
     answeredCount: session.answeredCount,
     totalActivities: session.totalActivities,
     completed: session.status === "COMPLETED",
-    answered,
+    questStates: states,
   };
 }
 
@@ -125,17 +144,22 @@ async function buildSessionPayload(
   session: GameSession,
   definition: GameDefinition,
 ): Promise<SessionPayload> {
+  const plan = parseActivityPlan(session.activityPlan, definition);
   const responses = await prisma.questionResponse.findMany({
     where: { sessionId: session.id },
     orderBy: { createdAt: "asc" },
   });
+  const states = computeQuestStates(definition, plan, responses);
   return {
     sessionId: session.id,
     displayName: session.displayName,
     playerView: await resolvePlayerImageUrls(
-      toPlayerView(definition, session.id),
+      filterViewToPlan(toPlayerView(definition, session.id), plan),
     ),
-    progress: buildProgress(session, definition, responses),
+    progress: {
+      ...progressOf(session, states),
+      answered: buildAnswered(definition, responses),
+    },
   };
 }
 
@@ -172,13 +196,23 @@ export async function startSession(input: {
     return buildSessionPayload(existing, definition);
   }
 
-  const session = await prisma.gameSession.create({
+  const created = await prisma.gameSession.create({
     data: {
       gameId: game.id,
       gameVersionId: game.currentVersion.id,
       learnerId: input.learnerId,
       displayName: input.displayName ?? null,
       totalActivities: definition.totals.activities,
+    },
+  });
+  // The plan is seeded by the session id (stable across refreshes), so it
+  // can only be computed once the row exists.
+  const plan = buildActivityPlan(definition, created.id);
+  const session = await prisma.gameSession.update({
+    where: { id: created.id },
+    data: {
+      activityPlan: plan as unknown as Prisma.InputJsonValue,
+      totalActivities: planTotal(plan),
     },
   });
   return buildSessionPayload(session, definition);
@@ -194,27 +228,21 @@ export async function getSessionState(
   return buildSessionPayload(session, definition);
 }
 
-function progressSummary(
-  session: GameSession,
-): Omit<SessionProgress, "answered"> {
-  return {
-    score: session.score,
-    xpEarned: session.xpEarned,
-    answeredCount: session.answeredCount,
-    totalActivities: session.totalActivities,
-    completed: session.status === "COMPLETED",
-  };
-}
-
-function replayedResult(
+async function replayedResult(
   stored: QuestionResponse,
   session: GameSession,
   definition: GameDefinition,
-): SubmitResult {
+  plan: ActivityPlan,
+): Promise<SubmitResult> {
   const found = findActivityNode(definition, stored.activityNodeId);
   if (!found) {
     throw notFound("Activity no longer exists in this game version");
   }
+  const responses = await prisma.questionResponse.findMany({
+    where: { sessionId: session.id },
+    select: { activityNodeId: true, isCorrect: true },
+  });
+  const states = computeQuestStates(definition, plan, responses);
   const points = found.activity.question.points;
   return {
     replayed: true,
@@ -223,7 +251,8 @@ function replayedResult(
     pointsAwarded: stored.pointsAwarded,
     reveal: revealFor(found.activity.question.content),
     explanation: found.activity.question.explanation,
-    progress: progressSummary(session),
+    questJustSatisfied: null,
+    progress: progressOf(session, states),
   };
 }
 
@@ -235,6 +264,7 @@ export async function submitResponse(
   const session = await loadSession(sessionId);
   assertSessionAccess(session, learnerKey);
   const definition = loadDefinition(session.gameVersion.definition);
+  const plan = parseActivityPlan(session.activityPlan, definition);
 
   // Idempotency fast path — a retry of an already-recorded submission returns
   // the stored outcome, even if the session has completed since.
@@ -244,7 +274,7 @@ export async function submitResponse(
     },
   });
   if (existing) {
-    return replayedResult(existing, session, definition);
+    return replayedResult(existing, session, definition, plan);
   }
 
   if (session.status !== "ACTIVE") {
@@ -257,6 +287,10 @@ export async function submitResponse(
   }
   const { quest, activity } = found;
   const question = activity.question;
+
+  if (!(plan[quest.id] ?? []).includes(activity.id)) {
+    throw unprocessable("This question is not part of your session");
+  }
 
   // A stale client (opened before a republish) must restart rather than
   // grade against a different question version than it displayed.
@@ -273,55 +307,69 @@ export async function submitResponse(
   }
 
   try {
-    const updatedSession = await prisma.$transaction(async (tx) => {
-      const storedAnswer = input.answer as Prisma.InputJsonValue;
-      await tx.questionResponse.create({
-        data: {
-          sessionId,
-          questionVersionId: question.questionVersionId,
-          activityNodeId: activity.id,
-          answer: storedAnswer,
-          // Denormalized for distractor analytics on single-choice questions.
-          selectedOptionId:
-            question.content.kind === "MCQ_SINGLE"
-              ? (input.answer as { selectedOptionId: string }).selectedOptionId
-              : null,
-          isCorrect: grade.isCorrect,
-          pointsAwarded: grade.pointsAwarded,
-          responseTimeMs: input.responseTimeMs ?? null,
-          idempotencyKey: input.idempotencyKey,
-        },
-      });
-
-      // Quest XP is granted exactly once: when its last activity is answered.
-      const questActivityIds = quest.activities.map((a) => a.id);
-      const answeredInQuest = await tx.questionResponse.count({
-        where: { sessionId, activityNodeId: { in: questActivityIds } },
-      });
-      const xpDelta =
-        answeredInQuest === questActivityIds.length ? quest.xpReward : 0;
-
-      let updated = await tx.gameSession.update({
-        where: { id: sessionId },
-        data: {
-          score: { increment: grade.pointsAwarded },
-          xpEarned: { increment: xpDelta },
-          answeredCount: { increment: 1 },
-          lastActivityAt: new Date(),
-        },
-      });
-
-      if (
-        updated.answeredCount >= updated.totalActivities &&
-        updated.status === "ACTIVE"
-      ) {
-        updated = await tx.gameSession.update({
-          where: { id: sessionId },
-          data: { status: "COMPLETED", completedAt: new Date() },
+    const { updatedSession, statesAfter, questJustSatisfied } =
+      await prisma.$transaction(async (tx) => {
+        const storedAnswer = input.answer as Prisma.InputJsonValue;
+        await tx.questionResponse.create({
+          data: {
+            sessionId,
+            questionVersionId: question.questionVersionId,
+            activityNodeId: activity.id,
+            answer: storedAnswer,
+            // Denormalized for distractor analytics on single-choice questions.
+            selectedOptionId:
+              question.content.kind === "MCQ_SINGLE"
+                ? (input.answer as { selectedOptionId: string }).selectedOptionId
+                : null,
+            isCorrect: grade.isCorrect,
+            pointsAwarded: grade.pointsAwarded,
+            responseTimeMs: input.responseTimeMs ?? null,
+            hintUsed: input.hintUsed ?? false,
+            idempotencyKey: input.idempotencyKey,
+          },
         });
-      }
-      return updated;
-    });
+
+        const responses = await tx.questionResponse.findMany({
+          where: { sessionId },
+          select: { id: true, activityNodeId: true, isCorrect: true },
+        });
+        const statesBefore = computeQuestStates(
+          definition,
+          plan,
+          responses.filter((r) => r.activityNodeId !== activity.id),
+        );
+        const after = computeQuestStates(definition, plan, responses);
+
+        const wasSatisfied = statesBefore.find(
+          (s) => s.questId === quest.id,
+        )?.satisfied;
+        const isSatisfied = after.find(
+          (s) => s.questId === quest.id,
+        )?.satisfied;
+        const becameSatisfied = !wasSatisfied && Boolean(isSatisfied);
+        const xpDelta = becameSatisfied ? quest.xpReward : 0;
+        const completed = allQuestsSatisfied(after);
+
+        const updated = await tx.gameSession.update({
+          where: { id: sessionId },
+          data: {
+            score: { increment: grade.pointsAwarded },
+            xpEarned: { increment: xpDelta },
+            answeredCount: { increment: 1 },
+            lastActivityAt: new Date(),
+            ...(completed && session.status === "ACTIVE"
+              ? { status: "COMPLETED", completedAt: new Date() }
+              : {}),
+          },
+        });
+        return {
+          updatedSession: updated,
+          statesAfter: after,
+          questJustSatisfied: becameSatisfied
+            ? { questId: quest.id, title: quest.title, xpAwarded: xpDelta }
+            : null,
+        };
+      });
 
     return {
       replayed: false,
@@ -330,7 +378,8 @@ export async function submitResponse(
       pointsAwarded: grade.pointsAwarded,
       reveal: grade.reveal,
       explanation: question.explanation,
-      progress: progressSummary(updatedSession),
+      questJustSatisfied,
+      progress: progressOf(updatedSession, statesAfter),
     };
   } catch (error) {
     if (
@@ -350,7 +399,7 @@ export async function submitResponse(
       });
       if (stored) {
         const freshSession = await loadSession(sessionId);
-        return replayedResult(stored, freshSession, definition);
+        return replayedResult(stored, freshSession, definition, plan);
       }
       throw conflict(
         "ALREADY_ANSWERED",

@@ -3,6 +3,7 @@ import { conflict, forbidden, notFound } from "@/lib/errors";
 import { contentHash } from "@/lib/hash";
 import { createId } from "@/lib/ids";
 import { prisma } from "@/lib/prisma";
+import { getOwnedQuest } from "@/modules/games/outline-service";
 import { getOwnedGame, writeAuditLog } from "@/modules/games/service";
 import {
   questionContentSchema,
@@ -96,6 +97,7 @@ export function buildQuestionSnapshot(question: {
   type: string;
   stem: string;
   explanation: string | null;
+  hint?: string | null | undefined;
   difficulty: number;
   points: number;
   image?: unknown;
@@ -105,6 +107,7 @@ export function buildQuestionSnapshot(question: {
     type: question.type,
     stem: question.stem,
     explanation: question.explanation,
+    hint: question.hint ?? null,
     difficulty: question.difficulty,
     points: question.points,
     image: question.image ?? null,
@@ -225,8 +228,16 @@ export async function createQuestion(
   creatorId: string,
   input: CreateQuestionInput,
 ): Promise<Question> {
+  let targetQuestId: string | null = null;
   if (input.gameId) {
     await getOwnedGame(creatorId, input.gameId);
+    if (input.questId) {
+      const quest = await getOwnedQuest(creatorId, input.questId);
+      if (quest.chapter.game.id !== input.gameId) {
+        throw forbidden("Quest does not belong to this game");
+      }
+      targetQuestId = quest.id;
+    }
   }
   if (input.bankId) {
     await getOwnedBank(creatorId, input.bankId);
@@ -237,6 +248,7 @@ export async function createQuestion(
     type: content.kind,
     stem: input.stem,
     explanation: input.explanation.length > 0 ? input.explanation : null,
+    hint: input.hint.length > 0 ? input.hint : null,
     difficulty: input.difficulty,
     points: input.points,
     image: input.image,
@@ -254,6 +266,7 @@ export async function createQuestion(
         type: snapshot.type,
         stem: snapshot.stem,
         explanation: snapshot.explanation,
+        hint: snapshot.hint,
         difficulty: snapshot.difficulty,
         points: snapshot.points,
         tags: input.tags,
@@ -265,7 +278,8 @@ export async function createQuestion(
     });
 
     if (input.gameId) {
-      const { questId } = await ensureDefaultQuest(tx, input.gameId);
+      const questId =
+        targetQuestId ?? (await ensureDefaultQuest(tx, input.gameId)).questId;
       await appendActivity(tx, questId, question.id);
     }
 
@@ -289,6 +303,7 @@ export async function updateQuestion(
     type: content.kind,
     stem: input.stem,
     explanation: input.explanation.length > 0 ? input.explanation : null,
+    hint: input.hint.length > 0 ? input.hint : null,
     difficulty: input.difficulty,
     points: input.points,
     image: input.image,
@@ -301,6 +316,7 @@ export async function updateQuestion(
       type: snapshot.type,
       stem: snapshot.stem,
       explanation: snapshot.explanation,
+      hint: snapshot.hint,
       difficulty: snapshot.difficulty,
       points: snapshot.points,
       tags: input.tags,
@@ -318,9 +334,16 @@ export async function attachQuestionToGame(
   creatorId: string,
   gameId: string,
   questionId: string,
+  targetQuestId?: string,
 ): Promise<void> {
   await getOwnedGame(creatorId, gameId);
   await getOwnedQuestion(creatorId, questionId);
+  if (targetQuestId) {
+    const quest = await getOwnedQuest(creatorId, targetQuestId);
+    if (quest.chapter.game.id !== gameId) {
+      throw forbidden("Quest does not belong to this game");
+    }
+  }
 
   await prisma.$transaction(async (tx) => {
     const existing = await tx.activity.findFirst({
@@ -330,7 +353,8 @@ export async function attachQuestionToGame(
     if (existing) {
       throw conflict("CONFLICT", "This question is already in the game");
     }
-    const { questId } = await ensureDefaultQuest(tx, gameId);
+    const questId =
+      targetQuestId ?? (await ensureDefaultQuest(tx, gameId)).questId;
     await appendActivity(tx, questId, questionId);
     await writeAuditLog(tx, creatorId, "question.attach", "Question", questionId, {
       gameId,
@@ -396,6 +420,7 @@ export async function duplicateQuestion(
       type: original.type,
       stem: `${original.stem}`,
       explanation: original.explanation,
+      hint: original.hint,
       difficulty: original.difficulty,
       points: original.points,
       tags: original.tags,

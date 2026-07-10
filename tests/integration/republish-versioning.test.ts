@@ -40,6 +40,7 @@ describe("republish and versioning", () => {
       questionId: editedQuestionId,
       stem: "What is 3 + 3?",
       explanation: "Three plus three equals six.",
+      hint: "",
       difficulty: 1,
       points: 10,
       tags: [],

@@ -1,3 +1,4 @@
+import { encounterConfigSchema } from "@/modules/games/encounter";
 import {
   questionContentSchema,
   questionImageSchema,
@@ -26,6 +27,7 @@ export interface DraftGameForValidation {
     quests: {
       id: string;
       title: string;
+      encounterConfig?: unknown;
       activities: {
         id: string;
         type: string;
@@ -87,6 +89,36 @@ export function validateGameForPublish(
           "EMPTY_QUEST",
           `Quest "${quest.title}" has no activities. Add a question or remove the quest.`,
         );
+      }
+      if (quest.encounterConfig !== null && quest.encounterConfig !== undefined) {
+        const encounter = encounterConfigSchema.safeParse(quest.encounterConfig);
+        if (!encounter.success) {
+          push(
+            `${questPath}.encounter`,
+            "INVALID_ENCOUNTER",
+            `Quest "${quest.title}" has an invalid encounter configuration.`,
+          );
+        } else {
+          const total = quest.activities.length;
+          const asked = encounter.data.questionCount ?? total;
+          if (encounter.data.questionCount !== null && encounter.data.questionCount > total) {
+            push(
+              `${questPath}.encounter`,
+              "ENCOUNTER_TOO_FEW_QUESTIONS",
+              `Quest "${quest.title}" is set to ask ${encounter.data.questionCount} questions but only has ${total}.`,
+            );
+          }
+          if (
+            encounter.data.requiredCorrect !== null &&
+            encounter.data.requiredCorrect > Math.min(asked, total)
+          ) {
+            push(
+              `${questPath}.encounter`,
+              "ENCOUNTER_UNREACHABLE",
+              `Quest "${quest.title}" requires ${encounter.data.requiredCorrect} correct answers but only asks ${Math.min(asked, total)}.`,
+            );
+          }
+        }
       }
       quest.activities.forEach((activity, activityIndex) => {
         const activityPath = `${questPath}.activities[${activityIndex}]`;

@@ -24,9 +24,9 @@ interface QuestionCardProps {
   total: number;
   feedback: FeedbackView | null;
   submitting: boolean;
-  isLast: boolean;
+  nextLabel: string;
   theme: ThemePreset;
-  onSubmit: (answer: LearnerAnswer) => void;
+  onSubmit: (answer: LearnerAnswer, meta: { hintUsed: boolean }) => void;
   onNext: () => void;
 }
 
@@ -59,7 +59,7 @@ export function QuestionCard({
   total,
   feedback,
   submitting,
-  isLast,
+  nextLabel,
   theme,
   onSubmit,
   onNext,
@@ -67,6 +67,7 @@ export function QuestionCard({
   const content = question.content;
   const answered = feedback !== null;
 
+  const [hintShown, setHintShown] = useState(false);
   const [single, setSingle] = useState<string | null>(null);
   const [multi, setMulti] = useState<string[]>([]);
   const [boolValue, setBoolValue] = useState<boolean | null>(null);
@@ -497,6 +498,26 @@ export function QuestionCard({
       </div>
 
       {renderBody()}
+
+      {question.hint && !answered ? (
+        hintShown ? (
+          <div className="rounded-lg border border-dashed bg-muted/40 p-3">
+            <p className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+              Hint
+            </p>
+            <RichText content={question.hint} className="text-sm" />
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setHintShown(true)}
+            className="text-sm font-medium underline underline-offset-4 opacity-80 hover:opacity-100 focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            Show hint
+          </button>
+        )
+      ) : null}
+
       {feedbackBanner()}
 
       <div className="flex justify-end">
@@ -506,7 +527,7 @@ export function QuestionCard({
             onClick={onNext}
             className={`h-11 rounded-md px-6 text-base font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 ${theme.accentClass}`}
           >
-            {isLast ? "Finish" : "Next"}
+            {nextLabel}
           </button>
         ) : (
           <button
@@ -514,7 +535,7 @@ export function QuestionCard({
             onClick={() => {
               const answer = buildAnswer();
               if (answer) {
-                onSubmit(answer);
+                onSubmit(answer, { hintUsed: hintShown });
               }
             }}
             disabled={!draftAnswer || submitting}

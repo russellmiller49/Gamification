@@ -31,6 +31,7 @@ const orderingContent: QuestionContent = {
 const exportable = (content: QuestionContent) => ({
   stem: "Stem?",
   explanation: "Because.",
+  hint: null,
   difficulty: 2,
   points: 10,
   tags: ["math"],

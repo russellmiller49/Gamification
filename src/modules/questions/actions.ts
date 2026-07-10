@@ -63,7 +63,12 @@ export async function attachQuestionAction(
   try {
     const { creatorId } = await requireCreator();
     const parsed = attachQuestionSchema.parse(input);
-    await attachQuestionToGame(creatorId, parsed.gameId, parsed.questionId);
+    await attachQuestionToGame(
+      creatorId,
+      parsed.gameId,
+      parsed.questionId,
+      parsed.questId,
+    );
     revalidateQuestionSurfaces(parsed.gameId);
     return { ok: true, data: { attached: true } };
   } catch (error) {
