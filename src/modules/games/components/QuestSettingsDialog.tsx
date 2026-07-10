@@ -57,6 +57,9 @@ export function QuestSettingsDialog({
   const [requiredCorrect, setRequiredCorrect] = useState(
     quest.encounterConfig.requiredCorrect?.toString() ?? "",
   );
+  const [maxAttempts, setMaxAttempts] = useState(
+    String(quest.encounterConfig.maxAttempts ?? 1),
+  );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -74,6 +77,7 @@ export function QuestSettingsDialog({
         encounterConfig: {
           questionCount: parseOptionalInt(questionCount),
           requiredCorrect: parseOptionalInt(requiredCorrect),
+          maxAttempts: parseOptionalInt(maxAttempts) ?? 1,
         },
       });
       if (!result.ok) {
@@ -148,6 +152,20 @@ export function QuestSettingsDialog({
               <p className="text-xs text-muted-foreground">
                 Leave empty to ask every question. A number picks a random
                 subset per learner from this quest&apos;s pool.
+              </p>
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="quest-max-attempts">Attempts per question</Label>
+              <Input
+                id="quest-max-attempts"
+                inputMode="numeric"
+                value={maxAttempts}
+                onChange={(event) => setMaxAttempts(event.target.value)}
+              />
+              <p className="text-xs text-muted-foreground">
+                More than 1 lets learners retry wrong answers. Only the first
+                attempt scores points; the correct answer stays hidden while
+                retries remain.
               </p>
             </div>
             <div className="space-y-1">

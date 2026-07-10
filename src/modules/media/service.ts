@@ -123,6 +123,9 @@ export async function resolvePlayerImageUrls(
   view: PlayerGameView,
 ): Promise<PlayerGameView> {
   const assetIds = new Set<string>();
+  if (view.game.map?.assetId) {
+    assetIds.add(view.game.map.assetId);
+  }
   for (const chapter of view.chapters) {
     for (const quest of chapter.quests) {
       for (const activity of quest.activities) {
@@ -147,6 +150,9 @@ export async function resolvePlayerImageUrls(
     }),
   );
 
+  if (view.game.map?.assetId) {
+    view.game.mapImageUrl = urlByAsset.get(view.game.map.assetId) ?? null;
+  }
   for (const chapter of view.chapters) {
     for (const quest of chapter.quests) {
       for (const activity of quest.activities) {

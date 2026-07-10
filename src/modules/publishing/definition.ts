@@ -1,5 +1,12 @@
 import { z } from "zod";
 
+import {
+  DEFAULT_MECHANICS,
+  DEFAULT_THEME_CONFIG,
+  mapConfigSchema,
+  mechanicsSchema,
+  themeConfigSchema,
+} from "@/modules/games/customization";
 import { encounterConfigSchema } from "@/modules/games/encounter";
 import {
   QUESTION_TYPES,
@@ -62,6 +69,7 @@ export const questNodeSchema = z.object({
   encounter: encounterConfigSchema.default({
     questionCount: null,
     requiredCorrect: null,
+    maxAttempts: 1,
   }),
   activities: z.array(activityNodeSchema).min(1),
 });
@@ -88,6 +96,10 @@ export const gameDefinitionSchema = z.object({
     audience: z.string().min(1),
     description: z.string(),
     themeKey: z.string().min(1),
+    // Defaults keep pre-P4 snapshots loading unchanged.
+    themeConfig: themeConfigSchema.default(DEFAULT_THEME_CONFIG),
+    map: mapConfigSchema.nullable().default(null),
+    mechanics: mechanicsSchema.default(DEFAULT_MECHANICS),
   }),
   totals: z.object({
     chapters: z.number().int().min(1),

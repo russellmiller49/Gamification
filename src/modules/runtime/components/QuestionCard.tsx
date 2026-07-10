@@ -3,7 +3,7 @@
 import { useState } from "react";
 
 import { RichText } from "@/components/rich-text";
-import type { ThemePreset } from "@/modules/games/themes";
+import type { RuntimeTheme } from "@/modules/games/themes";
 import { parseDecimal } from "@/modules/questions/drafts";
 import type { LearnerAnswer } from "@/modules/runtime/answers";
 import type { AnswerReveal } from "@/modules/runtime/grading";
@@ -14,7 +14,10 @@ export interface FeedbackView {
   correctness: number;
   pointsAwarded: number;
   explanation: string | null;
-  reveal: AnswerReveal;
+  /** Null while retries remain — the answer stays secret. */
+  reveal: AnswerReveal | null;
+  canRetry: boolean;
+  attemptsRemaining: number;
 }
 
 interface QuestionCardProps {
@@ -25,9 +28,10 @@ interface QuestionCardProps {
   feedback: FeedbackView | null;
   submitting: boolean;
   nextLabel: string;
-  theme: ThemePreset;
+  theme: RuntimeTheme;
   onSubmit: (answer: LearnerAnswer, meta: { hintUsed: boolean }) => void;
   onNext: () => void;
+  onRetry: () => void;
 }
 
 const CHOICE_BASE =
@@ -63,6 +67,7 @@ export function QuestionCard({
   theme,
   onSubmit,
   onNext,
+  onRetry,
 }: QuestionCardProps) {
   const content = question.content;
   const answered = feedback !== null;
@@ -118,7 +123,7 @@ export function QuestionCard({
     switch (content.kind) {
       case "MCQ_SINGLE": {
         const reveal =
-          feedback?.reveal.kind === "MCQ_SINGLE" ? feedback.reveal : null;
+          feedback?.reveal?.kind === "MCQ_SINGLE" ? feedback.reveal : null;
         return (
           <div role="radiogroup" aria-label="Answer options" className="space-y-2">
             {content.options.map((option) => {
@@ -157,7 +162,7 @@ export function QuestionCard({
 
       case "MCQ_MULTI": {
         const reveal =
-          feedback?.reveal.kind === "MCQ_MULTI" ? feedback.reveal : null;
+          feedback?.reveal?.kind === "MCQ_MULTI" ? feedback.reveal : null;
         return (
           <div className="space-y-2">
             <p className="text-sm text-muted-foreground">Select all that apply.</p>
@@ -207,7 +212,7 @@ export function QuestionCard({
 
       case "TRUE_FALSE": {
         const reveal =
-          feedback?.reveal.kind === "TRUE_FALSE" ? feedback.reveal : null;
+          feedback?.reveal?.kind === "TRUE_FALSE" ? feedback.reveal : null;
         const items: { value: boolean; label: string }[] = [
           { value: true, label: content.trueLabel },
           { value: false, label: content.falseLabel },
@@ -292,7 +297,7 @@ export function QuestionCard({
 
       case "ORDERING": {
         const reveal =
-          feedback?.reveal.kind === "ORDERING" ? feedback.reveal : null;
+          feedback?.reveal?.kind === "ORDERING" ? feedback.reveal : null;
         const textById = new Map(
           content.items.map((item) => [item.id, item.text]),
         );
@@ -353,7 +358,7 @@ export function QuestionCard({
 
       case "MATCHING": {
         const reveal =
-          feedback?.reveal.kind === "MATCHING" ? feedback.reveal : null;
+          feedback?.reveal?.kind === "MATCHING" ? feedback.reveal : null;
         const rightText = new Map(
           content.rights.map((right) => [right.id, right.text]),
         );
@@ -442,9 +447,25 @@ export function QuestionCard({
         ? "bg-amber-50 text-amber-900 dark:bg-amber-950 dark:text-amber-100"
         : "bg-red-50 text-red-900 dark:bg-red-950 dark:text-red-100";
 
+    if (feedback.canRetry) {
+      return (
+        <div role="status" className={`space-y-1 rounded-lg p-4 ${tone}`}>
+          <p className="font-semibold">
+            Not quite — you have{" "}
+            {feedback.attemptsRemaining === 1
+              ? "one more try"
+              : `${feedback.attemptsRemaining} tries left`}
+            .
+          </p>
+        </div>
+      );
+    }
+
     const reveal = feedback.reveal;
     let correctSummary: string | null = null;
-    if (reveal.kind === "NUMERIC") {
+    if (!reveal) {
+      correctSummary = null;
+    } else if (reveal.kind === "NUMERIC") {
       correctSummary = `Correct answer: ${reveal.correctValue}${
         reveal.unitLabel ? ` ${reveal.unitLabel}` : ""
       }${
@@ -452,10 +473,10 @@ export function QuestionCard({
           ? ` (± ${reveal.tolerance}${reveal.toleranceType === "percent" ? "%" : ""})`
           : ""
       }`;
-    } else if (reveal.kind === "SHORT_TEXT") {
+    } else if (reveal && reveal.kind === "SHORT_TEXT") {
       const shown = reveal.acceptedAnswers.slice(0, 3).join(", ");
       correctSummary = `Accepted: ${shown}${reveal.acceptedAnswers.length > 3 ? ", …" : ""}`;
-    } else if (reveal.kind === "ORDERING" && !feedback.isCorrect) {
+    } else if (reveal && reveal.kind === "ORDERING" && !feedback.isCorrect) {
       correctSummary = `Correct order: ${reveal.correctOrder
         .map((item) => item.text)
         .join(" → ")}`;
@@ -520,12 +541,22 @@ export function QuestionCard({
 
       {feedbackBanner()}
 
-      <div className="flex justify-end">
-        {answered ? (
+      <div className="flex justify-end gap-2">
+        {answered && feedback?.canRetry ? (
+          <button
+            type="button"
+            onClick={onRetry}
+            className={`h-11 rounded-md px-6 text-base font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 ${theme.accentClass}`}
+            style={theme.accentStyle}
+          >
+            Try again
+          </button>
+        ) : answered ? (
           <button
             type="button"
             onClick={onNext}
             className={`h-11 rounded-md px-6 text-base font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 ${theme.accentClass}`}
+            style={theme.accentStyle}
           >
             {nextLabel}
           </button>
@@ -540,6 +571,7 @@ export function QuestionCard({
             }}
             disabled={!draftAnswer || submitting}
             className={`h-11 rounded-md px-6 text-base font-semibold transition-opacity focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-50 ${theme.accentClass}`}
+            style={theme.accentStyle}
           >
             {submitting ? "Checking…" : "Submit answer"}
           </button>

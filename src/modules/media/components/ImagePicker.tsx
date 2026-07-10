@@ -20,13 +20,15 @@ import type { QuestionImage } from "@/modules/questions/content-schemas";
 interface ImagePickerProps {
   value: QuestionImage | null;
   onChange: (value: QuestionImage | null) => void;
+  /** Reports the signed preview URL of the current selection (or null). */
+  onPreviewUrl?: (url: string | null) => void;
 }
 
 /**
  * Attach an image to a question: upload a new file or reuse any image from
  * the media library. Alt text is required before publishing.
  */
-export function ImagePicker({ value, onChange }: ImagePickerProps) {
+export function ImagePicker({ value, onChange, onPreviewUrl }: ImagePickerProps) {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [assets, setAssets] = useState<MediaAssetView[] | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -47,6 +49,10 @@ export function ImagePicker({ value, onChange }: ImagePickerProps) {
   const selectedUrl = value
     ? (assets?.find((asset) => asset.id === value.assetId)?.url ?? null)
     : null;
+
+  useEffect(() => {
+    onPreviewUrl?.(selectedUrl);
+  }, [selectedUrl, onPreviewUrl]);
 
   async function handleUpload(file: File) {
     setUploading(true);

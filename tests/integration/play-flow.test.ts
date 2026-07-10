@@ -200,7 +200,7 @@ describe("play flow", () => {
     );
     expect(state.progress.answeredCount).toBe(1);
     expect(state.progress.answered).toHaveLength(1);
-    expect(state.progress.answered[0]!.reveal.kind).toBe("MCQ_SINGLE");
+    expect(state.progress.answered[0]!.reveal?.kind).toBe("MCQ_SINGLE");
 
     // Re-opening the game link reuses the ACTIVE session instead of forking.
     const again = await startSession({ slug, learnerId: learner.id });

@@ -1,6 +1,6 @@
 "use client";
 
-import type { ThemePreset } from "@/modules/games/themes";
+import type { RuntimeTheme } from "@/modules/games/themes";
 
 interface QuestDoneScreenProps {
   questTitle: string;
@@ -8,7 +8,7 @@ interface QuestDoneScreenProps {
   correct: number;
   planned: number;
   gameCompleted: boolean;
-  theme: ThemePreset;
+  theme: RuntimeTheme;
   onContinue: () => void;
 }
 
@@ -26,6 +26,7 @@ export function QuestDoneScreen({
       <div
         aria-hidden
         className={`flex size-20 items-center justify-center rounded-full text-3xl ${theme.accentClass}`}
+        style={theme.accentStyle}
       >
         ✓
       </div>
@@ -43,6 +44,7 @@ export function QuestDoneScreen({
         type="button"
         onClick={onContinue}
         className={`h-11 rounded-md px-6 text-base font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 ${theme.accentClass}`}
+        style={theme.accentStyle}
       >
         {gameCompleted ? "See your results" : "Back to the map"}
       </button>

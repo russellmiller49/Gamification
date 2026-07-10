@@ -204,7 +204,7 @@ async function main(): Promise<void> {
       title: "Systems Check",
       description: "Four quick checks across the basics.",
       xpReward: 40,
-      encounterConfig: { questionCount: null, requiredCorrect: null },
+      encounterConfig: { questionCount: null, requiredCorrect: null, maxAttempts: 1 },
     });
     const deepSpace = await createChapter(creator.id, game.id, "Deep Space");
     await updateChapter(creator.id, deepSpace.id, {
@@ -216,7 +216,8 @@ async function main(): Promise<void> {
       title: "Specimen Lab",
       description: "Clear the lab with two correct analyses.",
       xpReward: 60,
-      encounterConfig: { questionCount: null, requiredCorrect: 2 },
+      // Two tries per question: retries showcase (first attempt scores).
+      encounterConfig: { questionCount: null, requiredCorrect: 2, maxAttempts: 2 },
     });
 
     const questions: {
@@ -343,6 +344,59 @@ async function main(): Promise<void> {
         typePayload: question.typePayload,
       });
     }
+
+    // Visual quest map (generated SVG uploaded to object storage), theme
+    // overrides, and mechanics (levels + focus mode) — the P4 showcase.
+    const { uploadImage } = await import("../src/modules/media/service");
+    const { updateGameCustomization } = await import(
+      "../src/modules/games/service"
+    );
+    const mapSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 450">
+  <rect width="800" height="450" fill="#0b1026"/>
+  <circle cx="120" cy="80" r="2" fill="#e2e8f0"/><circle cx="300" cy="40" r="1.5" fill="#e2e8f0"/>
+  <circle cx="520" cy="90" r="2" fill="#e2e8f0"/><circle cx="700" cy="60" r="1.5" fill="#e2e8f0"/>
+  <circle cx="240" cy="300" r="2" fill="#e2e8f0"/><circle cx="640" cy="330" r="1.5" fill="#e2e8f0"/>
+  <path d="M 200 270 C 320 180 480 220 560 160" stroke="#38bdf8" stroke-width="3" stroke-dasharray="8 8" fill="none"/>
+  <circle cx="200" cy="270" r="46" fill="#16a34a"/>
+  <circle cx="200" cy="270" r="46" fill="none" stroke="#bbf7d0" stroke-width="3"/>
+  <ellipse cx="560" cy="160" rx="52" ry="48" fill="#7c3aed"/>
+  <ellipse cx="560" cy="160" rx="70" ry="16" fill="none" stroke="#c4b5fd" stroke-width="4"/>
+</svg>`;
+    const mapAsset = await uploadImage(creator.id, {
+      fileName: "orbit-lab-map.svg",
+      mimeType: "image/svg+xml",
+      bytes: Buffer.from(mapSvg, "utf-8"),
+      altText: "Star map with a green launch planet and a purple ringed planet",
+    });
+    await updateGameCustomization(creator.id, game.id, {
+      themeConfig: {
+        accentColor: "#38bdf8",
+        backgroundColor: null,
+        xpLabel: null,
+        completionMessage: "Mission accomplished!",
+      },
+      mapConfig: {
+        assetId: mapAsset.id,
+        altText:
+          "Star map with a green launch planet and a purple ringed planet",
+        nodes: [
+          { questId: launchQuest.id, x: 25, y: 60 },
+          { questId: labQuest.id, x: 70, y: 35.5 },
+        ],
+      },
+      mechanics: {
+        showXp: true,
+        focusModeEnabled: true,
+        levels: {
+          enabled: true,
+          thresholds: [
+            { name: "Cadet", xp: 0 },
+            { name: "Pilot", xp: 40 },
+            { name: "Commander", xp: 100 },
+          ],
+        },
+      },
+    });
 
     const published = await publishGame(creator.id, game.id);
     if (published.ok) {

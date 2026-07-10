@@ -1,6 +1,6 @@
 "use client";
 
-import type { ThemePreset } from "@/modules/games/themes";
+import type { RuntimeTheme } from "@/modules/games/themes";
 
 interface CompletionScreenProps {
   title: string;
@@ -9,7 +9,9 @@ interface CompletionScreenProps {
   correctCount: number;
   totalQuestions: number;
   xpEarned: number;
-  theme: ThemePreset;
+  showXp: boolean;
+  levelName: string | null;
+  theme: RuntimeTheme;
   onReplay: () => void;
 }
 
@@ -20,6 +22,8 @@ export function CompletionScreen({
   correctCount,
   totalQuestions,
   xpEarned,
+  showXp,
+  levelName,
   theme,
   onReplay,
 }: CompletionScreenProps) {
@@ -30,13 +34,17 @@ export function CompletionScreen({
     <div className="mx-auto flex w-full max-w-xl flex-col items-center gap-6 rounded-2xl border bg-background/80 p-8 text-center shadow-sm">
       <div className="space-y-1">
         <p className="text-sm font-medium uppercase tracking-wide text-muted-foreground">
-          Quest complete
+          {theme.completionMessage}
         </p>
         <h1 className="text-3xl font-bold tracking-tight">{title}</h1>
+        {levelName ? (
+          <p className="text-sm font-semibold">Level reached: {levelName}</p>
+        ) : null}
       </div>
 
       <div
         className={`flex size-32 flex-col items-center justify-center rounded-full ${theme.accentClass}`}
+        style={theme.accentStyle}
         role="img"
         aria-label={`Score: ${percent} percent`}
       >
@@ -57,10 +65,12 @@ export function CompletionScreen({
             {correctCount}/{totalQuestions}
           </dd>
         </div>
-        <div className="rounded-lg border p-3">
-          <dt className="text-xs text-muted-foreground">{theme.xpLabel}</dt>
-          <dd className="text-lg font-semibold">{xpEarned}</dd>
-        </div>
+        {showXp ? (
+          <div className="rounded-lg border p-3">
+            <dt className="text-xs text-muted-foreground">{theme.xpLabel}</dt>
+            <dd className="text-lg font-semibold">{xpEarned}</dd>
+          </div>
+        ) : null}
       </dl>
 
       <button

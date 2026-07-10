@@ -14,11 +14,17 @@ import { isAppError } from "@/lib/errors";
 import { requireCreatorPage } from "@/modules/auth/guards";
 import { GameForm } from "@/modules/games/components/GameForm";
 import { getGameWithStructure } from "@/modules/games/service";
+import {
+  parseMapConfig,
+  parseMechanics,
+  parseThemeConfig,
+} from "@/modules/games/customization";
 import { parseEncounterConfig } from "@/modules/games/encounter";
 import {
   BuilderWorkspace,
   type OutlineChapterData,
 } from "@/modules/games/components/BuilderOutline";
+import { CustomizePanel } from "@/modules/games/components/CustomizePanel";
 import { playUrlFor, listGameVersions } from "@/modules/publishing/service";
 import { PublishPanel } from "@/modules/publishing/components/PublishPanel";
 import type { EditorQuestion } from "@/modules/questions/components/QuestionEditorDialog";
@@ -151,6 +157,19 @@ export default async function GameBuilderPage({
               />
             </CardContent>
           </Card>
+          <CustomizePanel
+            gameId={game.id}
+            themeKey={game.themeKey}
+            themeConfig={parseThemeConfig(game.themeConfig)}
+            mechanics={parseMechanics(game.mechanics)}
+            mapConfig={parseMapConfig(game.mapConfig)}
+            quests={outline.flatMap((chapter) =>
+              chapter.quests.map((quest) => ({
+                id: quest.id,
+                title: quest.title,
+              })),
+            )}
+          />
         </div>
       </div>
     </div>

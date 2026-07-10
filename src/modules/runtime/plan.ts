@@ -75,43 +75,71 @@ export interface QuestState {
   title: string;
   xpReward: number;
   planned: number;
+  /** Nodes with at least one attempt. */
   answered: number;
+  /** Nodes answered correctly (on any attempt). */
   correct: number;
+  /** Nodes that are settled: correct, or out of attempts. */
+  resolved: number;
   requiredCorrect: number | null;
+  maxAttempts: number;
   satisfied: boolean;
 }
 
+/** Per-node attempt rollup: how many tries, and whether any was correct. */
+export function rollupAttempts(
+  responses: { activityNodeId: string; isCorrect: boolean }[],
+): Map<string, { attempts: number; anyCorrect: boolean }> {
+  const byNode = new Map<string, { attempts: number; anyCorrect: boolean }>();
+  for (const response of responses) {
+    const entry = byNode.get(response.activityNodeId) ?? {
+      attempts: 0,
+      anyCorrect: false,
+    };
+    entry.attempts += 1;
+    entry.anyCorrect = entry.anyCorrect || response.isCorrect;
+    byNode.set(response.activityNodeId, entry);
+  }
+  return byNode;
+}
+
 /**
- * A quest is satisfied when every planned question is answered, or earlier
- * once `requiredCorrect` correct answers are in. It can never dead-end:
- * answering everything always completes it, whatever the score.
+ * A quest is satisfied when every planned question is RESOLVED (answered
+ * correctly, or attempts exhausted), or earlier once `requiredCorrect`
+ * correct answers are in. It can never dead-end: exhausting every question
+ * completes it, whatever the score.
  */
 export function computeQuestStates(
   definition: GameDefinition,
   plan: ActivityPlan,
   responses: { activityNodeId: string; isCorrect: boolean }[],
 ): QuestState[] {
-  const byNode = new Map(responses.map((r) => [r.activityNodeId, r]));
+  const byNode = rollupAttempts(responses);
   const states: QuestState[] = [];
 
   for (const chapter of definition.chapters) {
     for (const quest of chapter.quests) {
       const plannedIds = plan[quest.id] ?? [];
+      const maxAttempts = quest.encounter.maxAttempts;
       let answered = 0;
       let correct = 0;
+      let resolved = 0;
       for (const nodeId of plannedIds) {
-        const response = byNode.get(nodeId);
-        if (response) {
+        const entry = byNode.get(nodeId);
+        if (entry) {
           answered += 1;
-          if (response.isCorrect) {
+          if (entry.anyCorrect) {
             correct += 1;
+          }
+          if (entry.anyCorrect || entry.attempts >= maxAttempts) {
+            resolved += 1;
           }
         }
       }
       const required = quest.encounter.requiredCorrect;
       const satisfied =
         plannedIds.length > 0 &&
-        (answered >= plannedIds.length ||
+        (resolved >= plannedIds.length ||
           (required !== null && correct >= required));
       states.push({
         questId: quest.id,
@@ -120,7 +148,9 @@ export function computeQuestStates(
         planned: plannedIds.length,
         answered,
         correct,
+        resolved,
         requiredCorrect: required,
+        maxAttempts,
         satisfied,
       });
     }

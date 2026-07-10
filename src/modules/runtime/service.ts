@@ -21,6 +21,7 @@ import {
   filterViewToPlan,
   parseActivityPlan,
   planTotal,
+  rollupAttempts,
   type ActivityPlan,
   type QuestState,
 } from "@/modules/runtime/plan";
@@ -28,12 +29,16 @@ import { toPlayerView, type PlayerGameView } from "@/modules/runtime/player-view
 
 export interface AnsweredItem {
   activityNodeId: string;
-  /** The learner's stored answer payload (type-specific shape). */
+  /** The learner's stored answer payload (type-specific shape, last attempt). */
   answer: unknown;
   isCorrect: boolean;
   pointsAwarded: number;
-  // Already graded, so revealing these is safe.
-  reveal: AnswerReveal;
+  attempts: number;
+  /** Settled: correct on some attempt, or attempts exhausted. Unresolved
+   * nodes are re-presented on resume. */
+  resolved: boolean;
+  // Revealed only once the node is resolved — retries must not see answers.
+  reveal: AnswerReveal | null;
   explanation: string | null;
 }
 
@@ -59,7 +64,12 @@ export interface SubmitResult {
   isCorrect: boolean;
   correctness: number;
   pointsAwarded: number;
-  reveal: AnswerReveal;
+  attemptNumber: number;
+  /** True when the learner may try this question again right now. */
+  canRetry: boolean;
+  attemptsRemaining: number;
+  /** Withheld (null) while the learner can still retry. */
+  reveal: AnswerReveal | null;
   explanation: string | null;
   /** Set when this response completed its quest (XP just awarded). */
   questJustSatisfied: { questId: string; title: string; xpAwarded: number } | null;
@@ -108,19 +118,34 @@ function buildAnswered(
   definition: GameDefinition,
   responses: QuestionResponse[],
 ): AnsweredItem[] {
-  const answered: AnsweredItem[] = [];
+  const rollup = rollupAttempts(responses);
+  // Latest attempt per node carries the displayed answer.
+  const latestByNode = new Map<string, QuestionResponse>();
   for (const response of responses) {
-    const found = findActivityNode(definition, response.activityNodeId);
+    const current = latestByNode.get(response.activityNodeId);
+    if (!current || response.attemptNumber > current.attemptNumber) {
+      latestByNode.set(response.activityNodeId, response);
+    }
+  }
+
+  const answered: AnsweredItem[] = [];
+  for (const [nodeId, response] of latestByNode) {
+    const found = findActivityNode(definition, nodeId);
     if (!found) {
       continue;
     }
+    const entry = rollup.get(nodeId) ?? { attempts: 1, anyCorrect: false };
+    const maxAttempts = found.quest.encounter.maxAttempts;
+    const resolved = entry.anyCorrect || entry.attempts >= maxAttempts;
     answered.push({
-      activityNodeId: response.activityNodeId,
+      activityNodeId: nodeId,
       answer: response.answer,
-      isCorrect: response.isCorrect,
+      isCorrect: entry.anyCorrect,
       pointsAwarded: response.pointsAwarded,
-      reveal: revealFor(found.activity.question.content),
-      explanation: found.activity.question.explanation,
+      attempts: entry.attempts,
+      resolved,
+      reveal: resolved ? revealFor(found.activity.question.content) : null,
+      explanation: resolved ? found.activity.question.explanation : null,
     });
   }
   return answered;
@@ -244,13 +269,25 @@ async function replayedResult(
   });
   const states = computeQuestStates(definition, plan, responses);
   const points = found.activity.question.points;
+  const rollup = rollupAttempts(responses).get(stored.activityNodeId) ?? {
+    attempts: stored.attemptNumber,
+    anyCorrect: stored.isCorrect,
+  };
+  const maxAttempts = found.quest.encounter.maxAttempts;
+  const questSatisfied =
+    states.find((s) => s.questId === found.quest.id)?.satisfied ?? false;
+  const canRetry =
+    !rollup.anyCorrect && rollup.attempts < maxAttempts && !questSatisfied;
   return {
     replayed: true,
     isCorrect: stored.isCorrect,
     correctness: points > 0 ? stored.pointsAwarded / points : 0,
     pointsAwarded: stored.pointsAwarded,
-    reveal: revealFor(found.activity.question.content),
-    explanation: found.activity.question.explanation,
+    attemptNumber: stored.attemptNumber,
+    canRetry,
+    attemptsRemaining: Math.max(0, maxAttempts - rollup.attempts),
+    reveal: canRetry ? null : revealFor(found.activity.question.content),
+    explanation: canRetry ? null : found.activity.question.explanation,
     questJustSatisfied: null,
     progress: progressOf(session, states),
   };
@@ -306,78 +343,122 @@ export async function submitResponse(
     throw unprocessable(grade.reason);
   }
 
+  const maxAttempts = quest.encounter.maxAttempts;
+
   try {
-    const { updatedSession, statesAfter, questJustSatisfied } =
-      await prisma.$transaction(async (tx) => {
-        const storedAnswer = input.answer as Prisma.InputJsonValue;
-        await tx.questionResponse.create({
-          data: {
-            sessionId,
-            questionVersionId: question.questionVersionId,
-            activityNodeId: activity.id,
-            answer: storedAnswer,
-            // Denormalized for distractor analytics on single-choice questions.
-            selectedOptionId:
-              question.content.kind === "MCQ_SINGLE"
-                ? (input.answer as { selectedOptionId: string }).selectedOptionId
-                : null,
-            isCorrect: grade.isCorrect,
-            pointsAwarded: grade.pointsAwarded,
-            responseTimeMs: input.responseTimeMs ?? null,
-            hintUsed: input.hintUsed ?? false,
-            idempotencyKey: input.idempotencyKey,
-          },
-        });
-
-        const responses = await tx.questionResponse.findMany({
-          where: { sessionId },
-          select: { id: true, activityNodeId: true, isCorrect: true },
-        });
-        const statesBefore = computeQuestStates(
-          definition,
-          plan,
-          responses.filter((r) => r.activityNodeId !== activity.id),
+    const {
+      updatedSession,
+      statesAfter,
+      questJustSatisfied,
+      attemptNumber,
+      pointsAwarded,
+    } = await prisma.$transaction(async (tx) => {
+      const prior = await tx.questionResponse.findMany({
+        where: { sessionId, activityNodeId: activity.id },
+        select: { attemptNumber: true, isCorrect: true },
+        orderBy: { attemptNumber: "asc" },
+      });
+      if (prior.some((p) => p.isCorrect)) {
+        throw conflict(
+          "ALREADY_ANSWERED",
+          "This question was already answered correctly",
         );
-        const after = computeQuestStates(definition, plan, responses);
+      }
+      if (prior.length >= maxAttempts) {
+        throw conflict(
+          "ALREADY_ANSWERED",
+          "No attempts left for this question",
+        );
+      }
+      const attempt = prior.length + 1;
+      // Only the first attempt scores points — retries serve mastery.
+      const awarded = attempt === 1 ? grade.pointsAwarded : 0;
 
-        const wasSatisfied = statesBefore.find(
-          (s) => s.questId === quest.id,
-        )?.satisfied;
-        const isSatisfied = after.find(
-          (s) => s.questId === quest.id,
-        )?.satisfied;
-        const becameSatisfied = !wasSatisfied && Boolean(isSatisfied);
-        const xpDelta = becameSatisfied ? quest.xpReward : 0;
-        const completed = allQuestsSatisfied(after);
-
-        const updated = await tx.gameSession.update({
-          where: { id: sessionId },
-          data: {
-            score: { increment: grade.pointsAwarded },
-            xpEarned: { increment: xpDelta },
-            answeredCount: { increment: 1 },
-            lastActivityAt: new Date(),
-            ...(completed && session.status === "ACTIVE"
-              ? { status: "COMPLETED", completedAt: new Date() }
-              : {}),
-          },
-        });
-        return {
-          updatedSession: updated,
-          statesAfter: after,
-          questJustSatisfied: becameSatisfied
-            ? { questId: quest.id, title: quest.title, xpAwarded: xpDelta }
-            : null,
-        };
+      const storedAnswer = input.answer as Prisma.InputJsonValue;
+      await tx.questionResponse.create({
+        data: {
+          sessionId,
+          questionVersionId: question.questionVersionId,
+          activityNodeId: activity.id,
+          answer: storedAnswer,
+          // Denormalized for distractor analytics on single-choice questions.
+          selectedOptionId:
+            question.content.kind === "MCQ_SINGLE"
+              ? (input.answer as { selectedOptionId: string }).selectedOptionId
+              : null,
+          isCorrect: grade.isCorrect,
+          pointsAwarded: awarded,
+          responseTimeMs: input.responseTimeMs ?? null,
+          hintUsed: input.hintUsed ?? false,
+          attemptNumber: attempt,
+          idempotencyKey: input.idempotencyKey,
+        },
       });
 
+      const responses = await tx.questionResponse.findMany({
+        where: { sessionId },
+        select: {
+          id: true,
+          activityNodeId: true,
+          isCorrect: true,
+          attemptNumber: true,
+        },
+      });
+      const withoutNew = responses.filter(
+        (r) =>
+          !(r.activityNodeId === activity.id && r.attemptNumber === attempt),
+      );
+      const statesBefore = computeQuestStates(definition, plan, withoutNew);
+      const after = computeQuestStates(definition, plan, responses);
+
+      const wasSatisfied = statesBefore.find(
+        (s) => s.questId === quest.id,
+      )?.satisfied;
+      const isSatisfied = after.find((s) => s.questId === quest.id)?.satisfied;
+      const becameSatisfied = !wasSatisfied && Boolean(isSatisfied);
+      const xpDelta = becameSatisfied ? quest.xpReward : 0;
+      const completed = allQuestsSatisfied(after);
+
+      const updated = await tx.gameSession.update({
+        where: { id: sessionId },
+        data: {
+          score: { increment: awarded },
+          xpEarned: { increment: xpDelta },
+          // Distinct questions attempted, not attempts.
+          ...(attempt === 1 ? { answeredCount: { increment: 1 } } : {}),
+          lastActivityAt: new Date(),
+          ...(completed && session.status === "ACTIVE"
+            ? { status: "COMPLETED", completedAt: new Date() }
+            : {}),
+        },
+      });
+      return {
+        updatedSession: updated,
+        statesAfter: after,
+        questJustSatisfied: becameSatisfied
+          ? { questId: quest.id, title: quest.title, xpAwarded: xpDelta }
+          : null,
+        attemptNumber: attempt,
+        pointsAwarded: awarded,
+      };
+    });
+
+    const questSatisfiedNow =
+      statesAfter.find((s) => s.questId === quest.id)?.satisfied ?? false;
+    const attemptsRemaining = Math.max(0, maxAttempts - attemptNumber);
+    const canRetry =
+      !grade.isCorrect && attemptsRemaining > 0 && !questSatisfiedNow;
     return {
       replayed: false,
       isCorrect: grade.isCorrect,
       correctness: grade.correctness,
-      pointsAwarded: grade.pointsAwarded,
-      reveal: grade.reveal,
-      explanation: question.explanation,
+      pointsAwarded,
+      attemptNumber,
+      canRetry,
+      attemptsRemaining,
+      // While a retry is possible, keep the answer secret.
+      reveal: canRetry ? null : grade.reveal,
+      explanation: canRetry ? null : question.explanation,
       questJustSatisfied,
       progress: progressOf(updatedSession, statesAfter),
     };
@@ -417,6 +498,8 @@ export async function getPublishedGameIntro(slug: string): Promise<{
   subject: string;
   audience: string;
   themeKey: string;
+  themeConfig: GameDefinition["game"]["themeConfig"];
+  mechanics: GameDefinition["game"]["mechanics"];
   totals: GameDefinition["totals"];
 } | null> {
   const game = await prisma.game.findUnique({
@@ -438,6 +521,8 @@ export async function getPublishedGameIntro(slug: string): Promise<{
     subject: definition.game.subject,
     audience: definition.game.audience,
     themeKey: definition.game.themeKey,
+    themeConfig: definition.game.themeConfig,
+    mechanics: definition.game.mechanics,
     totals: definition.totals,
   };
 }

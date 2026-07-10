@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 
-import { getTheme } from "@/modules/games/themes";
+import { buildRuntimeTheme } from "@/modules/games/themes";
 import { PlayerShell } from "@/modules/runtime/components/PlayerShell";
 import { getPublishedGameIntro } from "@/modules/runtime/service";
 
@@ -39,7 +39,7 @@ export default async function PlayPage({ params, searchParams }: PlayPageProps) 
     );
   }
 
-  const theme = getTheme(intro.themeKey);
+  const theme = buildRuntimeTheme(intro.themeKey, intro.themeConfig);
 
   return (
     <PlayerShell
@@ -53,6 +53,7 @@ export default async function PlayPage({ params, searchParams }: PlayPageProps) 
         totals: intro.totals,
       }}
       theme={theme}
+      mechanics={intro.mechanics}
       embed={embed === "1"}
     />
   );

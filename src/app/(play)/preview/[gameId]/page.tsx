@@ -5,7 +5,7 @@ import { notFound as nextNotFound } from "next/navigation";
 import { isAppError } from "@/lib/errors";
 import { requireCreatorPage } from "@/modules/auth/guards";
 import { getGameWithStructure } from "@/modules/games/service";
-import { getTheme } from "@/modules/games/themes";
+import { buildRuntimeTheme } from "@/modules/games/themes";
 import { resolvePlayerImageUrls } from "@/modules/media/service";
 import { compileGameDefinition } from "@/modules/publishing/compiler";
 import { toPlayerView } from "@/modules/runtime/player-view";
@@ -97,12 +97,18 @@ export default async function PreviewPage({
       audience: game.audience,
       description: game.description,
       themeKey: game.themeKey,
+      themeConfig: game.themeConfig,
+      mapConfig: game.mapConfig,
+      mechanics: game.mechanics,
     },
     chapters: game.chapters,
     questionVersions,
   });
 
-  const theme = getTheme(game.themeKey);
+  const theme = buildRuntimeTheme(
+    definition.game.themeKey,
+    definition.game.themeConfig,
+  );
   const previewView = await resolvePlayerImageUrls(
     toPlayerView(definition, "preview"),
   );
@@ -128,6 +134,7 @@ export default async function PreviewPage({
           totals: definition.totals,
         }}
         theme={theme}
+        mechanics={definition.game.mechanics}
         previewDefinition={definition}
         previewView={previewView}
       />

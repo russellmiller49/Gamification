@@ -121,6 +121,12 @@ model Game {
   // Validated against the code-side theme registry, not a DB enum, so adding
   // a theme never requires a migration.
   themeKey         String     @default("classic")
+  // Per-game overrides on the preset (colors, labels, copy) — Zod-validated.
+  themeConfig      Json?
+  // Visual quest map: { assetId, altText, nodes: [{questId,x,y}] }.
+  mapConfig        Json?
+  // Game systems: { showXp, levels: {enabled, thresholds}, focusModeEnabled }.
+  mechanics        Json?
   status           GameStatus @default(DRAFT)
   // Live pointer: which immutable version /play serves. Enables rollback.
   currentVersionId String?    @unique
@@ -337,6 +343,8 @@ model QuestionResponse {
   pointsAwarded     Int
   responseTimeMs    Int?
   hintUsed          Boolean  @default(false)
+  // 1-based; retries (when the quest allows them) append higher attempts.
+  attemptNumber     Int      @default(1)
   idempotencyKey    String
   createdAt         DateTime @default(now())
 
@@ -344,7 +352,7 @@ model QuestionResponse {
   questionVersion QuestionVersion @relation(fields: [questionVersionId], references: [id])
 
   @@unique([sessionId, idempotencyKey])
-  @@unique([sessionId, activityNodeId])
+  @@unique([sessionId, activityNodeId, attemptNumber])
   @@index([questionVersionId, isCorrect])
   @@index([questionVersionId, selectedOptionId])
 }

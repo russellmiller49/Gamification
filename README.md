@@ -2,7 +2,7 @@
 
 A web platform for building and publishing browser-based educational games — for **any** subject: mathematics, science, medicine, history, language learning, test preparation, professional and continuing education. A single creator authors questions inside a game structure (chapters → quests → activities), publishes immutable game versions, and shares them with learners through a hosted link or an iframe embed. Learners play anonymously in the browser; the creator reviews results per question and per session.
 
-> **Status:** Phases 1–3 complete — the full create → publish → play → results loop with **seven question types**, question banks, images, Markdown + LaTeX, import/export, and now a **visual outline editor** (drag-and-drop chapters/quests) plus a **quest-based runtime**: learners progress through a chapter map with sequential unlocks, configurable encounters (random question subsets, clear-early thresholds), per-question hints, and XP awarded per cleared quest. Covered by unit, integration, and e2e tests. See [Roadmap](#roadmap). "QuestForge" is a working title; branding is a single string swap.
+> **Status:** Phases 1–4 complete — the full create → publish → play → results loop with **seven question types**, question banks, images, Markdown + LaTeX, import/export, a **visual outline editor** (drag-and-drop chapters/quests), a **quest-based runtime** (map with sequential unlocks, configurable encounters, hints, XP), and now **full customization**: per-game theme overrides (colors, terminology, completion copy), a **visual quest map editor** (upload an image, click to place quest pins), **retries with answer secrecy** (first attempt scores; the correct answer stays hidden while tries remain), **levels**, and **focus mode** (distraction-free study interface). Covered by unit, integration, and e2e tests. See [Roadmap](#roadmap). "QuestForge" is a working title; branding is a single string swap.
 
 ## Quickstart
 
@@ -130,10 +130,11 @@ The app is a standard Next.js server: any Docker-capable host (or Node host) + P
 - Images upload as-is (no server-side compression/thumbnails yet — Phase 6 media pipeline); video/audio also Phase 6.
 - Question tags are stored and imported but have no editor UI yet; tag-based filtering lands with mastery tracking.
 - No email verification/reset yet (Mailpit provisioned; seeded creator is pre-verified).
-- Retries/remediation for missed questions need a per-attempt response model — deferred (encounters currently grade one attempt per question).
+- Remediation media after wrong answers (videos/lessons) is future work; retries exist today (per-question attempt limits, first-attempt scoring).
+- Achievements/badges, collectible items, and avatar customization are the next mechanics batch; streaks/daily challenges need learner accounts (Phase 7).
 - No rate limiting yet (Phase 9). Embed allowed-domain enforcement is Phase 5 (the embed code works today).
 - Session cookies don't slide (30-day absolute expiry) — acceptable single-creator tradeoff.
 
 ## Roadmap
 
-~~P2 question types + banks UI + import/export + rich text/LaTeX + images~~ (done) → ~~P3 encounter engine + outline editor + quest runtime~~ (done) → P4 theme/map editors, XP/achievements config, retries + remediation, focus mode → P5 embed hardening, access protection, static export → P6 video/audio + timestamped questions + hotspots → P7 cohorts, learner accounts, full analytics, certificates → P8 AI-assisted authoring (optional, human-reviewed) → P9 accessibility/security/performance hardening.
+~~P2 question types + banks UI + import/export + rich text/LaTeX + images~~ (done) → ~~P3 encounter engine + outline editor + quest runtime~~ (done) → ~~P4 theme/map editors, retries, levels, focus mode~~ (done; achievements/avatars pending) → P5 embed hardening, access protection, static export → P6 video/audio + timestamped questions + hotspots → P7 cohorts, learner accounts, full analytics, certificates → P8 AI-assisted authoring (optional, human-reviewed) → P9 accessibility/security/performance hardening.

@@ -1,3 +1,8 @@
+import {
+  parseMapConfig,
+  parseMechanics,
+  parseThemeConfig,
+} from "@/modules/games/customization";
 import { parseEncounterConfig } from "@/modules/games/encounter";
 import {
   gameDefinitionSchema,
@@ -18,6 +23,9 @@ export interface CompileGameInput {
     audience: string;
     description: string;
     themeKey: string;
+    themeConfig?: unknown;
+    mapConfig?: unknown;
+    mechanics?: unknown;
   };
   chapters: {
     id: string;
@@ -125,6 +133,9 @@ export function compileGameDefinition(input: CompileGameInput): GameDefinition {
       audience: input.game.audience,
       description: input.game.description,
       themeKey: input.game.themeKey,
+      themeConfig: parseThemeConfig(input.game.themeConfig),
+      map: parseMapConfig(input.game.mapConfig),
+      mechanics: parseMechanics(input.game.mechanics),
     },
     totals: {
       chapters: chapters.length,

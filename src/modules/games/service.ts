@@ -1,4 +1,5 @@
-import type { Prisma, PrismaClient } from "@/generated/prisma/client";
+import { Prisma } from "@/generated/prisma/client";
+import type { PrismaClient } from "@/generated/prisma/client";
 import { forbidden, notFound } from "@/lib/errors";
 import { prisma } from "@/lib/prisma";
 import { slugify, withSuffix } from "@/lib/slug";
@@ -146,6 +147,38 @@ export async function updateGame(creatorId: string, input: UpdateGameInput) {
     },
   });
   await writeAuditLog(prisma, creatorId, "game.update", "Game", game.id);
+  return game;
+}
+
+export interface CustomizationUpdate {
+  themeKey?: string;
+  themeConfig?: Prisma.InputJsonValue;
+  mapConfig?: Prisma.InputJsonValue | null;
+  mechanics?: Prisma.InputJsonValue;
+}
+
+export async function updateGameCustomization(
+  creatorId: string,
+  gameId: string,
+  update: CustomizationUpdate,
+) {
+  await getOwnedGame(creatorId, gameId);
+  const game = await prisma.game.update({
+    where: { id: gameId },
+    data: {
+      ...(update.themeKey !== undefined ? { themeKey: update.themeKey } : {}),
+      ...(update.themeConfig !== undefined
+        ? { themeConfig: update.themeConfig }
+        : {}),
+      ...(update.mapConfig !== undefined
+        ? { mapConfig: update.mapConfig ?? Prisma.JsonNull }
+        : {}),
+      ...(update.mechanics !== undefined
+        ? { mechanics: update.mechanics }
+        : {}),
+    },
+  });
+  await writeAuditLog(prisma, creatorId, "game.customize", "Game", gameId);
   return game;
 }
 

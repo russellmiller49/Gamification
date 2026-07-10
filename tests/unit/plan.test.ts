@@ -41,6 +41,7 @@ function definition(
     activityIds: string[];
     questionCount?: number | null;
     requiredCorrect?: number | null;
+    maxAttempts?: number;
     xpReward?: number;
   }[],
 ): GameDefinition {
@@ -54,6 +55,18 @@ function definition(
       audience: "A",
       description: "",
       themeKey: "classic",
+      themeConfig: {
+        accentColor: null,
+        backgroundColor: null,
+        xpLabel: null,
+        completionMessage: null,
+      },
+      map: null,
+      mechanics: {
+        showXp: true,
+        levels: { enabled: false, thresholds: [{ name: "Novice", xp: 0 }] },
+        focusModeEnabled: false,
+      },
     },
     totals: {
       chapters: 1,
@@ -77,6 +90,7 @@ function definition(
           encounter: {
             questionCount: quest.questionCount ?? null,
             requiredCorrect: quest.requiredCorrect ?? null,
+            maxAttempts: quest.maxAttempts ?? 1,
           },
           activities: quest.activityIds.map((activityId, order) => ({
             id: activityId,

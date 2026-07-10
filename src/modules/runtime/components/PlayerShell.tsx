@@ -3,7 +3,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
-import type { ThemePreset } from "@/modules/games/themes";
+import type { Mechanics } from "@/modules/games/customization";
+import { levelForXp } from "@/modules/games/customization";
+import type { RuntimeTheme } from "@/modules/games/themes";
 import type { GameDefinition } from "@/modules/publishing/definition";
 import type { LearnerAnswer } from "@/modules/runtime/answers";
 import { gradeAnswer } from "@/modules/runtime/grading";
@@ -11,6 +13,7 @@ import {
   allQuestsSatisfied,
   computeQuestStates,
   fullPlan,
+  rollupAttempts,
   type QuestState,
 } from "@/modules/runtime/plan";
 import type {
@@ -45,7 +48,8 @@ interface PlayerShellProps {
     audience: string;
     totals: { activities: number; maxScore: number; maxXp: number };
   };
-  theme: ThemePreset;
+  theme: RuntimeTheme;
+  mechanics: Mechanics;
   embed?: boolean;
   /** Preview only: the full draft definition (contains answers — creator page). */
   previewDefinition?: GameDefinition;
@@ -61,20 +65,32 @@ interface QuestDoneInfo {
   xpAwarded: number;
 }
 
+const FOCUS_THEME: RuntimeTheme = {
+  shellClass: "bg-white text-zinc-900",
+  shellStyle: undefined,
+  accentClass: "bg-zinc-900 text-white",
+  accentStyle: undefined,
+  xpLabel: "Points",
+  completionMessage: "Session complete",
+};
+
 export function PlayerShell({
   mode,
   slug,
   intro,
   theme,
+  mechanics,
   embed = false,
   previewDefinition,
   previewView,
 }: PlayerShellProps) {
   const storageKey = `qf:session:${slug}`;
+  const focusStorageKey = `${storageKey}:focus`;
 
   const [phase, setPhase] = useState<Phase>(
     mode === "preview" ? "start" : "loading",
   );
+  const [focusMode, setFocusMode] = useState(false);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [playerView, setPlayerView] = useState<PlayerGameView | null>(
     mode === "preview"
@@ -86,8 +102,9 @@ export function PlayerShell({
   const [score, setScore] = useState(0);
   const [xpEarned, setXpEarned] = useState(0);
   const [completed, setCompleted] = useState(false);
-  const [answeredIds, setAnsweredIds] = useState<Set<string>>(new Set());
-  // Preview grading needs the running response list to recompute quest states.
+  /** RESOLVED nodes (correct, or out of attempts). Unresolved reappear. */
+  const [resolvedIds, setResolvedIds] = useState<Set<string>>(new Set());
+  // Preview grading needs the running attempt list to recompute quest states.
   const [previewResponses, setPreviewResponses] = useState<
     { activityNodeId: string; isCorrect: boolean }[]
   >([]);
@@ -98,14 +115,16 @@ export function PlayerShell({
     null,
   );
   const [questDone, setQuestDone] = useState<QuestDoneInfo | null>(null);
+  const [retryNonce, setRetryNonce] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [starting, setStarting] = useState(false);
 
-  // One idempotency key per activity attempt: reused across retries of the
-  // same submission, regenerated when the learner moves on. Lazily filled —
-  // refs must not call impure functions during render.
+  // One idempotency key per submission attempt: reused across network retries,
+  // regenerated when the learner moves on or retries the question.
   const idempotencyKeyRef = useRef<string | null>(null);
   const questionShownAtRef = useRef<number | null>(null);
+
+  const effectiveTheme = focusMode ? FOCUS_THEME : theme;
 
   const questList = useMemo(
     () =>
@@ -120,50 +139,42 @@ export function PlayerShell({
     [playerView],
   );
 
-  const currentQuestEntry =
-    questList.find((entry) => entry.quest.id === currentQuestId) ?? null;
-
-  const questItems: PlayItem[] = useMemo(
+  const allItems: PlayItem[] = useMemo(
     () =>
-      currentQuestEntry
-        ? currentQuestEntry.quest.activities.map((activity) => ({
-            activityNodeId: activity.id,
-            questId: currentQuestEntry.quest.id,
-            questTitle: `${currentQuestEntry.chapterTitle} — ${currentQuestEntry.quest.title}`,
-            question: activity.question,
-          }))
-        : [],
-    [currentQuestEntry],
-  );
-
-  const plannedMaxScore = useMemo(
-    () =>
-      questList
-        .flatMap((entry) => entry.quest.activities)
-        .reduce((sum, activity) => sum + activity.question.points, 0),
-    [questList],
-  );
-  const plannedTotal = useMemo(
-    () =>
-      questList.reduce(
-        (sum, entry) => sum + entry.quest.activities.length,
-        0,
+      questList.flatMap((entry) =>
+        entry.quest.activities.map((activity) => ({
+          activityNodeId: activity.id,
+          questId: entry.quest.id,
+          questTitle: `${entry.chapterTitle} — ${entry.quest.title}`,
+          question: activity.question,
+        })),
       ),
     [questList],
   );
+
+  const currentItems: PlayItem[] = useMemo(() => {
+    if (focusMode) {
+      return allItems;
+    }
+    return allItems.filter((item) => item.questId === currentQuestId);
+  }, [allItems, focusMode, currentQuestId]);
+
+  const plannedMaxScore = useMemo(
+    () =>
+      allItems.reduce((sum, item) => sum + item.question.points, 0),
+    [allItems],
+  );
   const correctCount = questStates.reduce((sum, s) => sum + s.correct, 0);
+  const level = levelForXp(mechanics, xpEarned);
 
   const enterQuest = useCallback(
-    (questId: string, view: PlayerGameView, answered: Set<string>) => {
-      const entry = view.chapters
-        .flatMap((chapter) => chapter.quests)
-        .find((quest) => quest.id === questId);
-      const firstUnanswered =
-        entry?.activities.findIndex(
-          (activity) => !answered.has(activity.id),
-        ) ?? 0;
+    (questId: string, items: PlayItem[], resolved: Set<string>) => {
+      const questItems = items.filter((item) => item.questId === questId);
+      const firstUnresolved = questItems.findIndex(
+        (item) => !resolved.has(item.activityNodeId),
+      );
       setCurrentQuestId(questId);
-      setCurrentIndex(Math.max(0, firstUnanswered));
+      setCurrentIndex(Math.max(0, firstUnresolved));
       setFeedback(null);
       setPendingQuestDone(null);
       idempotencyKeyRef.current = null;
@@ -173,42 +184,64 @@ export function PlayerShell({
     [],
   );
 
-  /** Land on the right screen given fresh state (map for multi-quest games). */
+  /** Land on the right screen given fresh state. */
   const landAfterLoad = useCallback(
     (
       view: PlayerGameView,
-      states: QuestState[],
       isCompleted: boolean,
-      answered: Set<string>,
+      resolved: Set<string>,
+      focus: boolean,
     ) => {
       if (isCompleted) {
         setPhase("complete");
         return;
       }
+      const items: PlayItem[] = view.chapters.flatMap((chapter) =>
+        chapter.quests.flatMap((quest) =>
+          quest.activities.map((activity) => ({
+            activityNodeId: activity.id,
+            questId: quest.id,
+            questTitle: `${chapter.title} — ${quest.title}`,
+            question: activity.question,
+          })),
+        ),
+      );
       const quests = view.chapters.flatMap((chapter) => chapter.quests);
-      if (quests.length === 1 && quests[0]) {
-        enterQuest(quests[0].id, view, answered);
+      if (focus || quests.length === 1) {
+        const first = items.findIndex(
+          (item) => !resolved.has(item.activityNodeId),
+        );
+        setCurrentQuestId(focus ? null : (quests[0]?.id ?? null));
+        setCurrentIndex(Math.max(0, first));
+        idempotencyKeyRef.current = null;
+        questionShownAtRef.current = Date.now();
+        setPhase("playing");
         return;
       }
       setPhase("map");
     },
-    [enterQuest],
+    [],
   );
 
   const applySessionPayload = useCallback(
-    (payload: {
-      sessionId: string;
-      playerView: PlayerGameView;
-      progress: {
-        score: number;
-        xpEarned: number;
-        completed: boolean;
-        questStates: QuestState[];
-        answered: { activityNodeId: string; isCorrect: boolean }[];
-      };
-    }) => {
-      const answered = new Set(
-        payload.progress.answered.map((a) => a.activityNodeId),
+    (
+      payload: {
+        sessionId: string;
+        playerView: PlayerGameView;
+        progress: {
+          score: number;
+          xpEarned: number;
+          completed: boolean;
+          questStates: QuestState[];
+          answered: { activityNodeId: string; resolved: boolean }[];
+        };
+      },
+      focus: boolean,
+    ) => {
+      const resolved = new Set(
+        payload.progress.answered
+          .filter((a) => a.resolved)
+          .map((a) => a.activityNodeId),
       );
       setSessionId(payload.sessionId);
       setPlayerView(payload.playerView);
@@ -216,17 +249,12 @@ export function PlayerShell({
       setScore(payload.progress.score);
       setXpEarned(payload.progress.xpEarned);
       setCompleted(payload.progress.completed);
-      setAnsweredIds(answered);
+      setResolvedIds(resolved);
       setFeedback(null);
       setPendingQuestDone(null);
       idempotencyKeyRef.current = null;
       questionShownAtRef.current = Date.now();
-      landAfterLoad(
-        payload.playerView,
-        payload.progress.questStates,
-        payload.progress.completed,
-        answered,
-      );
+      landAfterLoad(payload.playerView, payload.progress.completed, resolved, focus);
     },
     [landAfterLoad],
   );
@@ -257,18 +285,27 @@ export function PlayerShell({
         return;
       }
       if (payload) {
-        applySessionPayload(payload);
+        const focus = window.localStorage.getItem(focusStorageKey) === "1";
+        setFocusMode(focus);
+        applySessionPayload(payload, focus);
       } else {
         window.localStorage.removeItem(storageKey);
+        window.localStorage.removeItem(focusStorageKey);
         setPhase("start");
       }
     });
     return () => {
       cancelled = true;
     };
-  }, [mode, storageKey, applySessionPayload]);
+  }, [mode, storageKey, focusStorageKey, applySessionPayload]);
 
-  async function handleStart(displayName: string) {
+  async function handleStart(
+    displayName: string,
+    options: { focusMode: boolean },
+  ) {
+    const focus = mechanics.focusModeEnabled && options.focusMode;
+    setFocusMode(focus);
+
     if (mode === "preview") {
       if (!previewDefinition || !playerView) {
         return;
@@ -280,7 +317,7 @@ export function PlayerShell({
       );
       setQuestStates(states);
       questionShownAtRef.current = Date.now();
-      landAfterLoad(playerView, states, false, new Set());
+      landAfterLoad(playerView, false, new Set(), focus);
       return;
     }
     setStarting(true);
@@ -296,7 +333,8 @@ export function PlayerShell({
       }
       const payload = await response.json();
       window.localStorage.setItem(storageKey, payload.sessionId);
-      applySessionPayload(payload);
+      window.localStorage.setItem(focusStorageKey, focus ? "1" : "0");
+      applySessionPayload(payload, focus);
     } catch {
       toast.error("Connection problem. Please try again.");
     } finally {
@@ -308,7 +346,7 @@ export function PlayerShell({
     answer: LearnerAnswer,
     meta: { hintUsed: boolean },
   ) {
-    const item = questItems[currentIndex];
+    const item = currentItems[currentIndex];
     if (!item || submitting) {
       return;
     }
@@ -355,25 +393,41 @@ export function PlayerShell({
       )?.satisfied;
       const becameSatisfied = !wasSatisfied && Boolean(isSatisfied);
 
+      const attempts =
+        (rollupAttempts(nextResponses).get(item.activityNodeId)?.attempts ?? 1);
+      const maxAttempts = questNode.encounter.maxAttempts;
+      const canRetry =
+        !grade.isCorrect && attempts < maxAttempts && !isSatisfied;
+      const firstAttempt = attempts === 1;
+      const awarded = firstAttempt ? grade.pointsAwarded : 0;
+
       setPreviewResponses(nextResponses);
       setQuestStates(statesAfter);
-      setScore((previous) => previous + grade.pointsAwarded);
+      setScore((previous) => previous + awarded);
       if (becameSatisfied) {
         setXpEarned((previous) => previous + questNode.xpReward);
-        setPendingQuestDone({
-          questId: item.questId,
-          title: questNode.title,
-          xpAwarded: questNode.xpReward,
-        });
+        if (!focusMode) {
+          setPendingQuestDone({
+            questId: item.questId,
+            title: questNode.title,
+            xpAwarded: questNode.xpReward,
+          });
+        }
       }
       setCompleted(allQuestsSatisfied(statesAfter));
-      setAnsweredIds((previous) => new Set(previous).add(item.activityNodeId));
+      if (grade.isCorrect || !canRetry) {
+        setResolvedIds((previous) =>
+          new Set(previous).add(item.activityNodeId),
+        );
+      }
       setFeedback({
         isCorrect: grade.isCorrect,
         correctness: grade.correctness,
-        pointsAwarded: grade.pointsAwarded,
-        explanation: node.question.explanation,
-        reveal: grade.reveal,
+        pointsAwarded: awarded,
+        explanation: canRetry ? null : node.question.explanation,
+        reveal: canRetry ? null : grade.reveal,
+        canRetry,
+        attemptsRemaining: Math.max(0, maxAttempts - attempts),
       });
       return;
     }
@@ -382,7 +436,6 @@ export function PlayerShell({
       return;
     }
     setSubmitting(true);
-    // Reused verbatim if this submission is retried after a network failure.
     idempotencyKeyRef.current ??= crypto.randomUUID();
     const shownAt = questionShownAtRef.current ?? Date.now();
     try {
@@ -407,10 +460,9 @@ export function PlayerShell({
           window.localStorage.removeItem(storageKey);
           setPhase("start");
         } else if (code === "ALREADY_ANSWERED" || code === "SESSION_COMPLETED") {
-          // Local state fell out of sync (e.g. another tab) — re-sync.
           const stateResponse = await fetch(`/api/play/sessions/${sessionId}`);
           if (stateResponse.ok) {
-            applySessionPayload(await stateResponse.json());
+            applySessionPayload(await stateResponse.json(), focusMode);
           }
         } else if (code === "UNPROCESSABLE") {
           toast.error(body?.error?.message ?? "That answer wasn't valid.");
@@ -425,21 +477,35 @@ export function PlayerShell({
       setScore(result.progress.score);
       setXpEarned(result.progress.xpEarned);
       setCompleted(result.progress.completed);
-      setAnsweredIds((previous) => new Set(previous).add(item.activityNodeId));
-      setPendingQuestDone(result.questJustSatisfied);
+      if (!result.canRetry) {
+        setResolvedIds((previous) =>
+          new Set(previous).add(item.activityNodeId),
+        );
+      }
+      if (!focusMode) {
+        setPendingQuestDone(result.questJustSatisfied);
+      }
       setFeedback({
         isCorrect: result.isCorrect,
         correctness: result.correctness,
         pointsAwarded: result.pointsAwarded,
         explanation: result.explanation,
         reveal: result.reveal,
+        canRetry: result.canRetry,
+        attemptsRemaining: result.attemptsRemaining,
       });
     } catch {
-      // Keep the same idempotency key — retrying is safe.
       toast.error("Connection problem — your answer wasn't saved. Try again.");
     } finally {
       setSubmitting(false);
     }
+  }
+
+  function handleRetry() {
+    setFeedback(null);
+    idempotencyKeyRef.current = null;
+    questionShownAtRef.current = Date.now();
+    setRetryNonce((nonce) => nonce + 1);
   }
 
   function handleNext() {
@@ -457,26 +523,36 @@ export function PlayerShell({
       return;
     }
 
-    const nextIndex = questItems.findIndex(
+    if (completed) {
+      setPhase("complete");
+      if (mode === "live") {
+        window.localStorage.removeItem(storageKey);
+      }
+      return;
+    }
+
+    const nextIndex = currentItems.findIndex(
       (item, index) =>
-        index > currentIndex && !answeredIds.has(item.activityNodeId),
+        index > currentIndex && !resolvedIds.has(item.activityNodeId),
     );
     if (nextIndex >= 0) {
       setCurrentIndex(nextIndex);
       return;
     }
-    // Defensive: no unanswered questions but the quest is not satisfied —
-    // fall back to the map rather than a dead end.
-    setPhase(questList.length === 1 ? "complete" : "map");
+    const anyUnresolved = currentItems.findIndex(
+      (item) => !resolvedIds.has(item.activityNodeId),
+    );
+    if (anyUnresolved >= 0) {
+      setCurrentIndex(anyUnresolved);
+      return;
+    }
+    // Quest exhausted but game continues.
+    setPhase(focusMode || questList.length === 1 ? "complete" : "map");
   }
 
   function handleQuestDoneContinue() {
     setQuestDone(null);
-    if (completed) {
-      setPhase("complete");
-      return;
-    }
-    if (questList.length === 1) {
+    if (completed || questList.length === 1) {
       setPhase("complete");
       return;
     }
@@ -486,14 +562,16 @@ export function PlayerShell({
   function handleReplay() {
     if (mode === "live") {
       window.localStorage.removeItem(storageKey);
+      window.localStorage.removeItem(focusStorageKey);
       setSessionId(null);
     }
-    setAnsweredIds(new Set());
+    setResolvedIds(new Set());
     setPreviewResponses([]);
     setQuestStates([]);
     setScore(0);
     setXpEarned(0);
     setCompleted(false);
+    setFocusMode(false);
     setCurrentQuestId(null);
     setCurrentIndex(0);
     setFeedback(null);
@@ -502,20 +580,29 @@ export function PlayerShell({
     setPhase("start");
   }
 
-  const currentItem = questItems[currentIndex];
+  const currentItem = currentItems[currentIndex];
   const currentQuestState =
-    questStates.find((state) => state.questId === currentQuestId) ?? null;
-  const questProgressPercent =
-    currentQuestState && currentQuestState.planned > 0
-      ? Math.round(
-          (currentQuestState.answered / currentQuestState.planned) * 100,
-        )
-      : 0;
+    questStates.find((state) => state.questId === currentItem?.questId) ?? null;
+  const progressCurrent = focusMode
+    ? resolvedIds.size
+    : (currentQuestState?.resolved ?? 0);
+  const progressTotal = focusMode
+    ? allItems.length
+    : (currentQuestState?.planned ?? currentItems.length);
+  const progressPercent =
+    progressTotal > 0 ? Math.round((progressCurrent / progressTotal) * 100) : 0;
 
-  const nextLabel = pendingQuestDone ? "Continue" : "Next";
+  const nextLabel = pendingQuestDone
+    ? "Continue"
+    : completed
+      ? "Finish"
+      : "Next";
 
   return (
-    <div className={`flex min-h-screen flex-col ${theme.shellClass}`}>
+    <div
+      className={`flex min-h-screen flex-col ${effectiveTheme.shellClass}`}
+      style={effectiveTheme.shellStyle}
+    >
       {!embed ? (
         <header className="flex items-center justify-between px-4 py-3">
           <p className="text-sm font-semibold opacity-80">{intro.title}</p>
@@ -523,27 +610,33 @@ export function PlayerShell({
             <span className="rounded-full border px-3 py-1 text-xs font-medium">
               Preview — responses aren&apos;t saved
             </span>
-          ) : (
+          ) : focusMode ? null : (
             <span className="text-sm opacity-80">
-              {theme.xpLabel}: {xpEarned}
+              {level ? `${level.name} · ` : ""}
+              {mechanics.showXp
+                ? `${effectiveTheme.xpLabel}: ${xpEarned}`
+                : ""}
             </span>
           )}
         </header>
       ) : null}
 
-      {phase === "playing" && currentQuestState ? (
+      {phase === "playing" ? (
         <div className="px-4 pb-2">
           <div
             role="progressbar"
-            aria-valuenow={currentQuestState.answered}
+            aria-valuenow={progressCurrent}
             aria-valuemin={0}
-            aria-valuemax={currentQuestState.planned}
-            aria-label={`Questions answered in ${currentQuestState.title}`}
+            aria-valuemax={progressTotal}
+            aria-label="Questions completed"
             className="mx-auto h-2 w-full max-w-xl overflow-hidden rounded-full bg-black/10 dark:bg-white/10"
           >
             <div
-              className={`h-full transition-all ${theme.accentClass}`}
-              style={{ width: `${questProgressPercent}%` }}
+              className={`h-full transition-all ${effectiveTheme.accentClass}`}
+              style={{
+                width: `${progressPercent}%`,
+                ...(effectiveTheme.accentStyle ?? {}),
+              }}
             />
           </div>
         </div>
@@ -562,9 +655,10 @@ export function PlayerShell({
             description={intro.description}
             subject={intro.subject}
             audience={intro.audience}
-            questionCount={plannedTotal || intro.totals.activities}
+            questionCount={allItems.length || intro.totals.activities}
             theme={theme}
             starting={starting}
+            offerFocusMode={mechanics.focusModeEnabled}
             onStart={handleStart}
           />
         ) : null}
@@ -573,33 +667,34 @@ export function PlayerShell({
           <QuestMap
             view={playerView}
             questStates={questStates}
-            theme={theme}
+            theme={effectiveTheme}
             onEnterQuest={(questId) =>
-              enterQuest(questId, playerView, answeredIds)
+              enterQuest(questId, allItems, resolvedIds)
             }
           />
         ) : null}
 
         {phase === "playing" && currentItem ? (
           <QuestionCard
-            key={currentItem.activityNodeId}
+            key={`${currentItem.activityNodeId}:${retryNonce}`}
             question={currentItem.question}
             questTitle={currentItem.questTitle}
             index={currentIndex}
-            total={questItems.length}
+            total={currentItems.length}
             feedback={feedback}
             submitting={submitting}
             nextLabel={nextLabel}
-            theme={theme}
+            theme={effectiveTheme}
             onSubmit={handleSubmit}
             onNext={handleNext}
+            onRetry={handleRetry}
           />
         ) : null}
 
         {phase === "questDone" && questDone ? (
           <QuestDoneScreen
             questTitle={questDone.title}
-            xpAwarded={questDone.xpAwarded}
+            xpAwarded={mechanics.showXp ? questDone.xpAwarded : 0}
             correct={
               questStates.find((s) => s.questId === questDone.questId)
                 ?.correct ?? 0
@@ -609,7 +704,7 @@ export function PlayerShell({
                 ?.planned ?? 0
             }
             gameCompleted={completed || questList.length === 1}
-            theme={theme}
+            theme={effectiveTheme}
             onContinue={handleQuestDoneContinue}
           />
         ) : null}
@@ -620,9 +715,11 @@ export function PlayerShell({
             score={score}
             maxScore={plannedMaxScore || intro.totals.maxScore}
             correctCount={correctCount}
-            totalQuestions={plannedTotal || intro.totals.activities}
+            totalQuestions={allItems.length || intro.totals.activities}
             xpEarned={xpEarned}
-            theme={theme}
+            showXp={!focusMode && mechanics.showXp}
+            levelName={focusMode ? null : (level?.name ?? null)}
+            theme={effectiveTheme}
             onReplay={handleReplay}
           />
         ) : null}

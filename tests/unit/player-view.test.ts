@@ -15,6 +15,18 @@ function definitionWith(content: QuestionContent): GameDefinition {
       audience: "Kids",
       description: "",
       themeKey: "classic",
+      themeConfig: {
+        accentColor: null,
+        backgroundColor: null,
+        xpLabel: null,
+        completionMessage: null,
+      },
+      map: null,
+      mechanics: {
+        showXp: true,
+        levels: { enabled: false, thresholds: [{ name: "Novice", xp: 0 }] },
+        focusModeEnabled: false,
+      },
     },
     totals: { chapters: 1, quests: 1, activities: 1, maxScore: 10, maxXp: 50 },
     chapters: [
@@ -30,7 +42,11 @@ function definitionWith(content: QuestionContent): GameDefinition {
             description: "",
             order: 0,
             xpReward: 50,
-            encounter: { questionCount: null, requiredCorrect: null },
+            encounter: {
+              questionCount: null,
+              requiredCorrect: null,
+              maxAttempts: 1,
+            },
             activities: [
               {
                 id: "act1",

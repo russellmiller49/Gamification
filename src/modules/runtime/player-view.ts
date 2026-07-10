@@ -74,7 +74,10 @@ export interface PlayerChapter {
 }
 
 export interface PlayerGameView {
-  game: GameDefinition["game"];
+  game: GameDefinition["game"] & {
+    /** Signed URL for the quest-map image, resolved at serve time. */
+    mapImageUrl?: string | null;
+  };
   totals: GameDefinition["totals"];
   chapters: PlayerChapter[];
 }

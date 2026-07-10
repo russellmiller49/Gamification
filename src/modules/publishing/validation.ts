@@ -1,3 +1,4 @@
+import { mapConfigSchema } from "@/modules/games/customization";
 import { encounterConfigSchema } from "@/modules/games/encounter";
 import {
   questionContentSchema,
@@ -21,6 +22,7 @@ export interface DraftGameForValidation {
   subject: string;
   audience: string;
   themeKey: string;
+  mapConfig?: unknown;
   chapters: {
     id: string;
     title: string;
@@ -179,6 +181,27 @@ export function validateGameForPublish(
       });
     });
   });
+
+  if (game.mapConfig !== null && game.mapConfig !== undefined) {
+    const map = mapConfigSchema.safeParse(game.mapConfig);
+    if (!map.success) {
+      push("game.map", "INVALID_MAP", "The quest map configuration is invalid.");
+    } else {
+      const questIds = new Set(
+        game.chapters.flatMap((c) => c.quests.map((q) => q.id)),
+      );
+      for (const node of map.data.nodes) {
+        if (!questIds.has(node.questId)) {
+          push(
+            "game.map",
+            "MAP_NODE_ORPHANED",
+            "The quest map points at a quest that no longer exists — reopen the map editor and save it again.",
+          );
+          break;
+        }
+      }
+    }
+  }
 
   if (questionActivityCount === 0) {
     push(
