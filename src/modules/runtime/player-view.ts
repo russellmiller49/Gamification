@@ -81,6 +81,17 @@ export interface PlayerEnemy {
   imageUrl: string | null;
 }
 
+/** Video lesson for a quest (URLs resolved at serve time). */
+export interface PlayerVideo {
+  videoUrl: string | null;
+  videoAssetId: string;
+  captionsUrl: string | null;
+  captionsAssetId: string | null;
+  transcript: string;
+  /** Timestamp → which activity to surface (bound to a quest question). */
+  checkpoints: { activityId: string; timeSeconds: number }[];
+}
+
 export interface PlayerQuest {
   id: string;
   title: string;
@@ -91,6 +102,8 @@ export interface PlayerQuest {
   requiredCorrect: number | null;
   /** Set when the creator configured an enemy (battle mode). */
   enemy: PlayerEnemy | null;
+  /** Set when the quest has a video lesson (P6). */
+  video: PlayerVideo | null;
   activities: PlayerActivity[];
 }
 
@@ -260,6 +273,19 @@ export function toPlayerView(
               imageAssetId: quest.encounter.enemy.image?.assetId ?? null,
               imageAlt: quest.encounter.enemy.image?.altText ?? null,
               imageUrl: null,
+            }
+          : null,
+        video: quest.video
+          ? {
+              videoUrl: null,
+              videoAssetId: quest.video.assetId,
+              captionsUrl: null,
+              captionsAssetId: quest.video.captionsAssetId,
+              transcript: quest.video.transcript,
+              checkpoints: quest.video.checkpoints.map((cp) => ({
+                activityId: cp.activityId,
+                timeSeconds: cp.timeSeconds,
+              })),
             }
           : null,
         activities: quest.activities.map((activity) => ({

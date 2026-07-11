@@ -16,7 +16,12 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import type { EncounterConfig } from "@/modules/games/encounter";
+import type { VideoConfig } from "@/modules/games/video";
 import { updateQuestAction } from "@/modules/games/outline-actions";
+import {
+  VideoLessonEditor,
+  type VideoDraft,
+} from "@/modules/games/components/VideoLessonEditor";
 import { ImagePicker } from "@/modules/media/components/ImagePicker";
 import type { QuestionImage } from "@/modules/questions/content-schemas";
 import { BESTIARY, BESTIARY_KEYS, type BestiaryKey } from "@/modules/runtime/bestiary";
@@ -30,10 +35,45 @@ interface QuestSettingsDialogProps {
     description: string;
     xpReward: number;
     encounterConfig: EncounterConfig;
+    videoConfig: VideoConfig | null;
     questionTotal: number;
   };
+  /** The quest's question activities — checkpoints bind to one of these. */
+  activities: { activityId: string; label: string }[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
+}
+
+function videoConfigToDraft(config: VideoConfig | null): VideoDraft | null {
+  if (!config) {
+    return null;
+  }
+  return {
+    video: { assetId: config.assetId, fileName: "" },
+    captions: config.captionsAssetId
+      ? { assetId: config.captionsAssetId, fileName: "" }
+      : null,
+    transcript: config.transcript,
+    checkpoints: config.checkpoints.map((cp) => ({
+      activityId: cp.activityId,
+      timeSeconds: cp.timeSeconds,
+    })),
+  };
+}
+
+function draftToVideoConfig(draft: VideoDraft | null): VideoConfig | null {
+  if (!draft) {
+    return null;
+  }
+  return {
+    assetId: draft.video.assetId,
+    captionsAssetId: draft.captions?.assetId ?? null,
+    transcript: draft.transcript,
+    checkpoints: draft.checkpoints.map((cp) => ({
+      activityId: cp.activityId,
+      timeSeconds: cp.timeSeconds,
+    })),
+  };
 }
 
 function parseOptionalInt(value: string): number | null {
@@ -48,6 +88,7 @@ function parseOptionalInt(value: string): number | null {
 export function QuestSettingsDialog({
   gameId,
   quest,
+  activities,
   open,
   onOpenChange,
 }: QuestSettingsDialogProps) {
@@ -74,6 +115,9 @@ export function QuestSettingsDialog({
   );
   const [taunt, setTaunt] = useState(enemy?.taunt ?? "");
   const [boss, setBoss] = useState(enemy?.boss ?? false);
+  const [videoDraft, setVideoDraft] = useState<VideoDraft | null>(
+    videoConfigToDraft(quest.videoConfig),
+  );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -109,6 +153,7 @@ export function QuestSettingsDialog({
           maxAttempts: parseOptionalInt(maxAttempts) ?? 1,
           enemy: buildEnemyConfig(),
         },
+        videoConfig: draftToVideoConfig(videoDraft),
       });
       if (!result.ok) {
         setError(result.error);
@@ -124,7 +169,7 @@ export function QuestSettingsDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Quest settings</DialogTitle>
           <DialogDescription>
@@ -302,6 +347,12 @@ export function QuestSettingsDialog({
               never affects grading. Republish to apply.
             </p>
           </fieldset>
+
+          <VideoLessonEditor
+            value={videoDraft}
+            onChange={setVideoDraft}
+            activities={activities}
+          />
 
           {error ? (
             <p role="alert" className="text-sm font-medium text-destructive">

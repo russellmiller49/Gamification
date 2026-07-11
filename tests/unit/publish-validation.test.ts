@@ -191,4 +191,32 @@ describe("validateGameForPublish", () => {
     draft.chapters[0]!.quests[0]!.activities[0]!.question!.points = 0;
     expect(codes(draft)).toContain("INVALID_POINTS");
   });
+
+  it("accepts a video lesson whose checkpoint targets a real activity", () => {
+    const draft = validDraft();
+    draft.chapters[0]!.quests[0]!.videoConfig = {
+      assetId: "vid-1",
+      captionsAssetId: null,
+      transcript: "Narration.",
+      checkpoints: [{ activityId: "act1", timeSeconds: 12 }],
+    };
+    expect(validateGameForPublish(draft)).toEqual([]);
+  });
+
+  it("flags a video checkpoint pointing at a missing activity", () => {
+    const draft = validDraft();
+    draft.chapters[0]!.quests[0]!.videoConfig = {
+      assetId: "vid-1",
+      captionsAssetId: null,
+      transcript: "",
+      checkpoints: [{ activityId: "does-not-exist", timeSeconds: 3 }],
+    };
+    expect(codes(draft)).toContain("VIDEO_CHECKPOINT_ORPHANED");
+  });
+
+  it("flags a structurally invalid video config", () => {
+    const draft = validDraft();
+    draft.chapters[0]!.quests[0]!.videoConfig = { assetId: "" };
+    expect(codes(draft)).toContain("INVALID_VIDEO");
+  });
 });

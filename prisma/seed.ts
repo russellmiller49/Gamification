@@ -388,6 +388,67 @@ async function main(): Promise<void> {
       });
     }
 
+    // P6 video lesson: a short pre-flight briefing plays when the learner
+    // enters Systems Check, pausing at two checkpoints to ask the first two
+    // questions before resuming. The clip + captions are original seed assets.
+    {
+      const { uploadMedia } = await import("../src/modules/media/service");
+      const { readFileSync } = await import("node:fs");
+      const { join } = await import("node:path");
+      const assetsDir = join(process.cwd(), "prisma", "seed-assets");
+      const lessonVideo = await uploadMedia(creator.id, {
+        kind: "VIDEO",
+        fileName: "orbit-lab-briefing.mp4",
+        mimeType: "video/mp4",
+        bytes: readFileSync(join(assetsDir, "orbit-lab-briefing.mp4")),
+      });
+      const lessonCaptions = await uploadMedia(creator.id, {
+        kind: "CAPTIONS",
+        fileName: "orbit-lab-briefing.vtt",
+        mimeType: "text/vtt",
+        bytes: readFileSync(join(assetsDir, "orbit-lab-briefing.vtt")),
+      });
+      const launchActivities = await prisma.activity.findMany({
+        where: { questId: launchQuest.id },
+        orderBy: { orderIndex: "asc" },
+        select: { id: true },
+      });
+      await updateQuest(creator.id, launchQuest.id, {
+        title: "Systems Check",
+        description: "Watch the pre-flight briefing, then run the checks.",
+        xpReward: 40,
+        encounterConfig: {
+          questionCount: null,
+          requiredCorrect: null,
+          maxAttempts: 1,
+          enemy: {
+            name: null,
+            bestiaryKey: "gloop",
+            image: null,
+            taunt: "Beep boop. Your systems will fail!",
+            boss: false,
+          },
+        },
+        videoConfig: {
+          assetId: lessonVideo.id,
+          captionsAssetId: lessonCaptions.id,
+          transcript:
+            "Welcome to the Orbit Lab pre-flight briefing. Step one: the fuel " +
+            "check — a green readout means the tanks are go for launch. Step " +
+            "two: the launch window — when it opens, count down from ten and " +
+            "lift off.",
+          checkpoints: [
+            ...(launchActivities[0]
+              ? [{ activityId: launchActivities[0].id, timeSeconds: 6 }]
+              : []),
+            ...(launchActivities[1]
+              ? [{ activityId: launchActivities[1].id, timeSeconds: 12 }]
+              : []),
+          ],
+        },
+      });
+    }
+
     // Visual quest map (generated SVG uploaded to object storage), theme
     // overrides, and mechanics (levels + focus mode) — the P4 showcase.
     const { uploadImage } = await import("../src/modules/media/service");

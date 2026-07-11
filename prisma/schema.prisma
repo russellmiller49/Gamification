@@ -213,6 +213,9 @@ model Quest {
   xpReward    Int    @default(50)
   // { questionCount: number|null, requiredCorrect: number|null } — Zod-validated.
   encounterConfig Json?
+  // Optional video lesson: { assetId, captionsAssetId, transcript,
+  // checkpoints: [{activityId, timeSeconds}] } — Zod-validated.
+  videoConfig     Json?
 
   chapter    Chapter    @relation(fields: [chapterId], references: [id], onDelete: Cascade)
   activities Activity[]

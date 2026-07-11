@@ -20,6 +20,7 @@ import {
   parseThemeConfig,
 } from "@/modules/games/customization";
 import { parseEncounterConfig } from "@/modules/games/encounter";
+import { parseVideoConfig } from "@/modules/games/video";
 import {
   BuilderWorkspace,
   type OutlineChapterData,
@@ -71,6 +72,7 @@ export default async function GameBuilderPage({
       description: quest.description,
       xpReward: quest.xpReward,
       encounterConfig: parseEncounterConfig(quest.encounterConfig),
+      videoConfig: parseVideoConfig(quest.videoConfig),
       questions: quest.activities.flatMap((activity) => {
         const question = activity.question;
         if (!question || question.deletedAt) {

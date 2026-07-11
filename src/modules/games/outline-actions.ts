@@ -6,6 +6,7 @@ import { z } from "zod";
 import { toActionError, type ActionResult } from "@/lib/action-result";
 import { requireCreator } from "@/modules/auth/guards";
 import { encounterConfigSchema } from "@/modules/games/encounter";
+import { videoConfigSchema } from "@/modules/games/video";
 import {
   createChapter,
   createQuest,
@@ -127,17 +128,26 @@ export async function updateQuestAction(
         description: z.string().trim().max(1000).default(""),
         xpReward: z.number().int().min(0).max(10000),
         encounterConfig: encounterConfigSchema,
+        videoConfig: videoConfigSchema.nullable().optional(),
       })
       .parse(input);
     if (parsed.encounterConfig.enemy?.image) {
       // Custom enemy art must be an asset this creator owns.
       await getOwnedAsset(creatorId, parsed.encounterConfig.enemy.image.assetId);
     }
+    if (parsed.videoConfig) {
+      // Video + captions must be assets this creator owns.
+      await getOwnedAsset(creatorId, parsed.videoConfig.assetId);
+      if (parsed.videoConfig.captionsAssetId) {
+        await getOwnedAsset(creatorId, parsed.videoConfig.captionsAssetId);
+      }
+    }
     await updateQuest(creatorId, parsed.questId, {
       title: parsed.title,
       description: parsed.description,
       xpReward: parsed.xpReward,
       encounterConfig: parsed.encounterConfig,
+      videoConfig: parsed.videoConfig ?? null,
     });
     revalidatePath(`/games/${parsed.gameId}`);
     return ok({ updated: true });

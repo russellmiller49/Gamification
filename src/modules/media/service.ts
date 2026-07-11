@@ -197,6 +197,12 @@ export async function resolvePlayerImageUrls(
       if (quest.enemy?.imageAssetId) {
         assetIds.add(quest.enemy.imageAssetId);
       }
+      if (quest.video) {
+        assetIds.add(quest.video.videoAssetId);
+        if (quest.video.captionsAssetId) {
+          assetIds.add(quest.video.captionsAssetId);
+        }
+      }
       for (const activity of quest.activities) {
         if (activity.question.imageAssetId) {
           assetIds.add(activity.question.imageAssetId);
@@ -229,6 +235,13 @@ export async function resolvePlayerImageUrls(
     for (const quest of chapter.quests) {
       if (quest.enemy?.imageAssetId) {
         quest.enemy.imageUrl = urlByAsset.get(quest.enemy.imageAssetId) ?? null;
+      }
+      if (quest.video) {
+        quest.video.videoUrl = urlByAsset.get(quest.video.videoAssetId) ?? null;
+        if (quest.video.captionsAssetId) {
+          quest.video.captionsUrl =
+            urlByAsset.get(quest.video.captionsAssetId) ?? null;
+        }
       }
       for (const activity of quest.activities) {
         const assetId = activity.question.imageAssetId;

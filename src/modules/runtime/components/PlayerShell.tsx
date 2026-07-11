@@ -64,6 +64,7 @@ import {
   type FeedbackView,
 } from "@/modules/runtime/components/QuestionCard";
 import { StartScreen } from "@/modules/runtime/components/StartScreen";
+import { VideoLesson } from "@/modules/runtime/components/VideoLesson";
 
 interface PlayItem {
   activityNodeId: string;
@@ -92,7 +93,14 @@ interface PlayerShellProps {
   previewView?: PlayerGameView;
 }
 
-type Phase = "loading" | "start" | "map" | "playing" | "questDone" | "complete";
+type Phase =
+  | "loading"
+  | "start"
+  | "map"
+  | "video"
+  | "playing"
+  | "questDone"
+  | "complete";
 
 interface QuestDoneInfo {
   questId: string;
@@ -181,6 +189,8 @@ export function PlayerShell({
   const introsKey = `${storageKey}:intros`;
   const [currentQuestId, setCurrentQuestId] = useState<string | null>(null);
   const [currentIndex, setCurrentIndex] = useState(0);
+  // Set to the bound activity id while a video lesson is paused at a checkpoint.
+  const [videoCheckpoint, setVideoCheckpoint] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<FeedbackView | null>(null);
   const [pendingQuestDone, setPendingQuestDone] = useState<QuestDoneInfo | null>(
     null,
@@ -213,6 +223,12 @@ export function PlayerShell({
         : [],
     [playerView],
   );
+  // enterQuest() has stable ([]) deps but needs the latest quests to decide
+  // whether a quest opens with a video lesson — read it from this ref.
+  const questListRef = useRef(questList);
+  useEffect(() => {
+    questListRef.current = questList;
+  }, [questList]);
 
   const allItems: PlayItem[] = useMemo(
     () =>
@@ -317,9 +333,18 @@ export function PlayerShell({
       setCurrentIndex(Math.max(0, firstUnresolved));
       setFeedback(null);
       setPendingQuestDone(null);
+      setVideoCheckpoint(null);
       idempotencyKeyRef.current = null;
       questionShownAtRef.current = Date.now();
-      setPhase("playing");
+      // A fresh quest with a video lesson opens on the video; resuming a
+      // partly-answered quest goes straight to its remaining questions.
+      const quest = questListRef.current.find(
+        (entry) => entry.quest.id === questId,
+      )?.quest;
+      const nothingResolved = questItems.every(
+        (item) => !resolved.has(item.activityNodeId),
+      );
+      setPhase(quest?.video?.videoUrl && nothingResolved ? "video" : "playing");
     },
     [],
   );
@@ -351,11 +376,17 @@ export function PlayerShell({
         const first = items.findIndex(
           (item) => !resolved.has(item.activityNodeId),
         );
-        setCurrentQuestId(focus ? null : (quests[0]?.id ?? null));
+        const single = focus ? null : (quests[0] ?? null);
+        setCurrentQuestId(single?.id ?? null);
         setCurrentIndex(Math.max(0, first));
+        setVideoCheckpoint(null);
         idempotencyKeyRef.current = null;
         questionShownAtRef.current = Date.now();
-        setPhase("playing");
+        // A fresh single-quest game with a video opens on it (never in focus
+        // mode, which strips extras); a resumed one skips straight to play.
+        const openOnVideo =
+          !focus && Boolean(single?.video?.videoUrl) && resolved.size === 0;
+        setPhase(openOnVideo ? "video" : "playing");
         return;
       }
       setPhase("map");
@@ -512,7 +543,9 @@ export function PlayerShell({
     apply: () => void;
     feedback: FeedbackView;
   }) {
-    if (battleOn && delivered.isCorrect) {
+    // Video checkpoints show a plain question (no battle stage), so there is no
+    // ATTACK button to unleash — apply the result immediately instead.
+    if (battleOn && delivered.isCorrect && videoCheckpoint === null) {
       unleashGuardRef.current = false;
       sfx.play("charge");
       setChargedStrike(delivered);
@@ -943,6 +976,69 @@ export function PlayerShell({
     setPhase("map");
   }
 
+  // ----- video lesson checkpoints -----
+
+  /** The video paused at a checkpoint — surface its bound question. */
+  function handleReachCheckpoint(activityNodeId: string) {
+    const idx = currentItems.findIndex(
+      (item) => item.activityNodeId === activityNodeId,
+    );
+    if (idx < 0) {
+      return; // Bound question isn't in this session's plan — keep playing.
+    }
+    setCurrentIndex(idx);
+    setFeedback(null);
+    idempotencyKeyRef.current = null;
+    questionShownAtRef.current = Date.now();
+    setVideoCheckpoint(activityNodeId);
+  }
+
+  /** Learner cleared the checkpoint question — resume (or finish early). */
+  function handleCheckpointContinue() {
+    setFeedback(null);
+    idempotencyKeyRef.current = null;
+    questionShownAtRef.current = Date.now();
+    setEnemyEvent((previous) => ({ kind: null, nonce: previous.nonce }));
+    setLastCrit(false);
+    // A checkpoint that cleared the quest early ends the lesson right here.
+    if (pendingQuestDone) {
+      setQuestDone(pendingQuestDone);
+      setPendingQuestDone(null);
+      setVideoCheckpoint(null);
+      setPhase("questDone");
+      if (mode === "live" && completed) {
+        window.localStorage.removeItem(storageKey);
+        window.localStorage.removeItem(introsKey);
+      }
+      return;
+    }
+    setVideoCheckpoint(null); // paused → false resumes playback
+  }
+
+  /** Video ended or was skipped — proceed to any remaining questions. */
+  function handleVideoComplete() {
+    setVideoCheckpoint(null);
+    setFeedback(null);
+    idempotencyKeyRef.current = null;
+    questionShownAtRef.current = Date.now();
+    const idx = currentItems.findIndex(
+      (item) => !resolvedIds.has(item.activityNodeId),
+    );
+    if (idx < 0) {
+      // Everything was answered at checkpoints.
+      if (pendingQuestDone) {
+        setQuestDone(pendingQuestDone);
+        setPendingQuestDone(null);
+        setPhase("questDone");
+        return;
+      }
+      setPhase(focusMode || questList.length === 1 ? "complete" : "map");
+      return;
+    }
+    setCurrentIndex(idx);
+    setPhase("playing");
+  }
+
   function handleReplay() {
     if (mode === "live") {
       window.localStorage.removeItem(storageKey);
@@ -959,6 +1055,7 @@ export function PlayerShell({
     setFocusMode(false);
     setCurrentQuestId(null);
     setCurrentIndex(0);
+    setVideoCheckpoint(null);
     setFeedback(null);
     setPendingQuestDone(null);
     setQuestDone(null);
@@ -999,6 +1096,24 @@ export function PlayerShell({
     : null;
   const battleEnemy: BattleEnemyView | null =
     battleOn && currentQuest ? resolveEnemyView(currentQuest) : null;
+
+  // ----- video lesson derivations -----
+  const videoQuest: PlayerQuest | null = currentQuestId
+    ? (questList.find((entry) => entry.quest.id === currentQuestId)?.quest ??
+      null)
+    : null;
+  const videoConfig = videoQuest?.video ?? null;
+  const videoCheckpoints = videoConfig
+    ? videoConfig.checkpoints
+        .filter((cp) =>
+          currentItems.some((item) => item.activityNodeId === cp.activityId),
+        )
+        .map((cp) => ({
+          activityNodeId: cp.activityId,
+          timeSeconds: cp.timeSeconds,
+        }))
+        .sort((a, b) => a.timeSeconds - b.timeSeconds)
+    : [];
   const questDoneQuest: PlayerQuest | null = questDone
     ? (questList.find((entry) => entry.quest.id === questDone.questId)?.quest ??
       null)
@@ -1132,6 +1247,52 @@ export function PlayerShell({
               }
             />
           )
+        ) : null}
+
+        {phase === "video" ? (
+          <div className="w-full space-y-4">
+            {videoConfig?.videoUrl ? (
+              <VideoLesson
+                title={videoQuest?.title ?? intro.title}
+                videoUrl={videoConfig.videoUrl}
+                captionsUrl={videoConfig.captionsUrl}
+                transcript={videoConfig.transcript}
+                checkpoints={videoCheckpoints}
+                paused={videoCheckpoint !== null}
+                isResolved={(id) => resolvedIds.has(id)}
+                onReachCheckpoint={handleReachCheckpoint}
+                onComplete={handleVideoComplete}
+                theme={effectiveTheme}
+              />
+            ) : (
+              <div className="mx-auto max-w-2xl text-center">
+                <button
+                  type="button"
+                  onClick={handleVideoComplete}
+                  className={`rounded-md px-4 py-2 text-sm font-medium ${effectiveTheme.accentClass}`}
+                  style={effectiveTheme.accentStyle}
+                >
+                  Continue to questions
+                </button>
+              </div>
+            )}
+            {videoCheckpoint && currentItem ? (
+              <QuestionCard
+                key={`${currentItem.activityNodeId}:${retryNonce}`}
+                question={currentItem.question}
+                questTitle={currentItem.questTitle}
+                index={currentIndex}
+                total={currentItems.length}
+                feedback={feedback}
+                submitting={submitting}
+                nextLabel="Continue"
+                theme={effectiveTheme}
+                onSubmit={handleSubmit}
+                onNext={handleCheckpointContinue}
+                onRetry={handleRetry}
+              />
+            ) : null}
+          </div>
         ) : null}
 
         {phase === "playing" && currentItem ? (

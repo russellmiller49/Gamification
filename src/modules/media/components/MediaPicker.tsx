@@ -82,9 +82,13 @@ export function MediaPicker({
     }
   }, [dialogOpen, value, assets, kind]);
 
-  const selectedUrl = value
-    ? (assets?.find((asset) => asset.id === value.assetId)?.url ?? null)
+  const selectedAsset = value
+    ? (assets?.find((asset) => asset.id === value.assetId) ?? null)
     : null;
+  const selectedUrl = selectedAsset?.url ?? null;
+  // Stored selections (loaded from a saved config) carry only the assetId, so
+  // prefer the library's file name once it resolves.
+  const displayName = value ? selectedAsset?.fileName || value.fileName : "";
 
   useEffect(() => {
     onPreviewUrl?.(selectedUrl);
@@ -150,7 +154,7 @@ export function MediaPicker({
           ) : kind === "AUDIO" && selectedUrl ? (
             <audio src={selectedUrl} controls preload="metadata" className="w-full" />
           ) : (
-            <p className="truncate text-sm">📄 {value.fileName}</p>
+            <p className="truncate text-sm">📄 {displayName}</p>
           )}
           <div className="flex gap-2">
             <Button

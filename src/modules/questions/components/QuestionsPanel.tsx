@@ -19,6 +19,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import type { EncounterConfig } from "@/modules/games/encounter";
+import type { VideoConfig } from "@/modules/games/video";
 import {
   deleteQuestAction,
   moveActivityAction,
@@ -41,9 +42,19 @@ interface QuestionsPanelProps {
     description: string;
     xpReward: number;
     encounterConfig: EncounterConfig;
+    videoConfig: VideoConfig | null;
   };
   entries: { activityId: string; question: EditorQuestion }[];
   allQuests: { id: string; title: string; chapterTitle: string }[];
+}
+
+/** A short, single-line label for a question (checkpoint binding menus). */
+function questionLabel(question: EditorQuestion): string {
+  const text = question.stem.replace(/\s+/g, " ").trim();
+  if (text.length === 0) {
+    return "(untitled question)";
+  }
+  return text.length > 60 ? `${text.slice(0, 60)}…` : text;
 }
 
 function answerSummary(question: EditorQuestion): string {
@@ -321,8 +332,13 @@ export function QuestionsPanel({
             description: quest.description,
             xpReward: quest.xpReward,
             encounterConfig: quest.encounterConfig,
+            videoConfig: quest.videoConfig,
             questionTotal: entries.length,
           }}
+          activities={entries.map((entry, index) => ({
+            activityId: entry.activityId,
+            label: `${index + 1}. ${questionLabel(entry.question)}`,
+          }))}
           open={settingsOpen}
           onOpenChange={setSettingsOpen}
         />

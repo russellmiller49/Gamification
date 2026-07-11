@@ -1,5 +1,6 @@
 import { mapConfigSchema } from "@/modules/games/customization";
 import { encounterConfigSchema } from "@/modules/games/encounter";
+import { videoConfigSchema } from "@/modules/games/video";
 import {
   questionContentSchema,
   questionAudioSchema,
@@ -48,6 +49,7 @@ export interface DraftGameForValidation {
       id: string;
       title: string;
       encounterConfig?: unknown;
+      videoConfig?: unknown;
       activities: {
         id: string;
         type: string;
@@ -146,6 +148,28 @@ export function validateGameForPublish(
               "ENCOUNTER_UNREACHABLE",
               `Quest "${quest.title}" requires ${encounter.data.requiredCorrect} correct answers but only asks ${Math.min(asked, total)}.`,
             );
+          }
+        }
+      }
+      if (quest.videoConfig !== null && quest.videoConfig !== undefined) {
+        const video = videoConfigSchema.safeParse(quest.videoConfig);
+        if (!video.success) {
+          push(
+            `${questPath}.video`,
+            "INVALID_VIDEO",
+            `Quest "${quest.title}" has an invalid video lesson configuration.`,
+          );
+        } else {
+          const activityIds = new Set(quest.activities.map((a) => a.id));
+          for (const checkpoint of video.data.checkpoints) {
+            if (!activityIds.has(checkpoint.activityId)) {
+              push(
+                `${questPath}.video`,
+                "VIDEO_CHECKPOINT_ORPHANED",
+                `Quest "${quest.title}" has a video checkpoint pointing at a question that is no longer in the quest — reopen the quest settings and fix it.`,
+              );
+              break;
+            }
           }
         }
       }

@@ -8,6 +8,7 @@ import {
   themeConfigSchema,
 } from "@/modules/games/customization";
 import { encounterConfigSchema } from "@/modules/games/encounter";
+import { videoConfigSchema } from "@/modules/games/video";
 import {
   QUESTION_TYPES,
   questionAudioSchema,
@@ -74,6 +75,8 @@ export const questNodeSchema = z.object({
     maxAttempts: 1,
     enemy: null,
   }),
+  // Optional video lesson (P6). Null on pre-P6 snapshots.
+  video: videoConfigSchema.nullable().default(null),
   activities: z.array(activityNodeSchema).min(1),
 });
 

@@ -49,6 +49,7 @@ function definitionWith(content: QuestionContent): GameDefinition {
               maxAttempts: 1,
               enemy: null,
             },
+            video: null,
             activities: [
               {
                 id: "act1",

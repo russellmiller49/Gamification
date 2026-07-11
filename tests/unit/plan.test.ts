@@ -95,6 +95,7 @@ function definition(
             maxAttempts: quest.maxAttempts ?? 1,
             enemy: null,
           },
+          video: null,
           activities: quest.activityIds.map((activityId, order) => ({
             id: activityId,
             type: "QUESTION" as const,

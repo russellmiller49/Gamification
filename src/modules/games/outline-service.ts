@@ -1,10 +1,11 @@
-import type { Prisma } from "@/generated/prisma/client";
+import { Prisma } from "@/generated/prisma/client";
 import { forbidden, notFound, unprocessable } from "@/lib/errors";
 import { prisma } from "@/lib/prisma";
 import {
   encounterConfigSchema,
   type EncounterConfig,
 } from "@/modules/games/encounter";
+import { videoConfigSchema, type VideoConfig } from "@/modules/games/video";
 import { getOwnedGame, writeAuditLog } from "@/modules/games/service";
 
 /**
@@ -154,6 +155,7 @@ export interface UpdateQuestData {
   description: string;
   xpReward: number;
   encounterConfig: EncounterConfig;
+  videoConfig?: VideoConfig | null;
 }
 
 export async function updateQuest(
@@ -172,6 +174,12 @@ export async function updateQuest(
       "Required correct answers cannot exceed the number of questions asked",
     );
   }
+  const video =
+    data.videoConfig !== undefined
+      ? data.videoConfig === null
+        ? null
+        : videoConfigSchema.parse(data.videoConfig)
+      : undefined;
   const quest = await prisma.quest.update({
     where: { id: questId },
     data: {
@@ -179,6 +187,14 @@ export async function updateQuest(
       description: data.description,
       xpReward: data.xpReward,
       encounterConfig: encounter as unknown as Prisma.InputJsonValue,
+      ...(video !== undefined
+        ? {
+            videoConfig:
+              video === null
+                ? Prisma.JsonNull
+                : (video as unknown as Prisma.InputJsonValue),
+          }
+        : {}),
     },
   });
   await writeAuditLog(prisma, creatorId, "quest.update", "Quest", questId);

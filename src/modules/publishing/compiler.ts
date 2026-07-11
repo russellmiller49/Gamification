@@ -4,6 +4,7 @@ import {
   parseThemeConfig,
 } from "@/modules/games/customization";
 import { parseEncounterConfig } from "@/modules/games/encounter";
+import { parseVideoConfig } from "@/modules/games/video";
 import {
   gameDefinitionSchema,
   type GameDefinition,
@@ -39,6 +40,7 @@ export interface CompileGameInput {
       orderIndex: number;
       xpReward: number;
       encounterConfig?: unknown;
+      videoConfig?: unknown;
       activities: {
         id: string;
         type: string;
@@ -78,6 +80,7 @@ export function compileGameDefinition(input: CompileGameInput): GameDefinition {
         order: questOrder,
         xpReward: quest.xpReward,
         encounter: parseEncounterConfig(quest.encounterConfig),
+        video: parseVideoConfig(quest.videoConfig),
         activities: [...quest.activities]
           .sort(byOrder)
           .filter(

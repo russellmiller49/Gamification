@@ -27,6 +27,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import type { EncounterConfig } from "@/modules/games/encounter";
+import type { VideoConfig } from "@/modules/games/video";
 import {
   createChapterAction,
   createQuestAction,
@@ -45,6 +46,7 @@ export interface OutlineQuestData {
   description: string;
   xpReward: number;
   encounterConfig: EncounterConfig;
+  videoConfig: VideoConfig | null;
   questions: { activityId: string; question: EditorQuestion }[];
 }
 
@@ -149,6 +151,7 @@ export function BuilderWorkspace({ gameId, chapters }: BuilderWorkspaceProps) {
             description: selectedQuest.description,
             xpReward: selectedQuest.xpReward,
             encounterConfig: selectedQuest.encounterConfig,
+            videoConfig: selectedQuest.videoConfig,
           }}
           entries={selectedQuest.questions}
           allQuests={allQuests}
