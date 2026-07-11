@@ -38,6 +38,11 @@ export interface BattleEnemyView {
 
 export type BattleEvent = "hit" | "wear" | "strike" | null;
 
+/** Charged strikes can't stall the flow: unleash on their own after this. */
+export const ATTACK_AUTO_UNLEASH_MS = 6000;
+/** The 3D impact lands ~320ms into the choreography; the banner follows. */
+export const FEEDBACK_DELAY_MS = 400;
+
 export interface PowerAvailability {
   eligible: boolean;
   used: boolean;
@@ -61,6 +66,11 @@ interface BattleSceneProps {
   spending: boolean;
   /** Fast correct answer — the 3D stage plays the critical-hit variant. */
   crit?: boolean;
+  /** A correct answer is held as a charged strike awaiting the ATTACK press. */
+  charged?: { crit: boolean } | null;
+  onAttack?: () => void;
+  /** Test hook — production always uses ATTACK_AUTO_UNLEASH_MS. */
+  autoUnleashMs?: number;
   theme: RuntimeTheme;
   onUsePower: (kind: PowerKind) => void;
   children: React.ReactNode;
@@ -86,7 +96,11 @@ function statusLine(
   event: BattleEvent,
   hp: number,
   maxHp: number,
+  charged: boolean,
 ): string {
+  if (charged) {
+    return `Your attack is charged — strike ${enemyName}!`;
+  }
   if (event === "hit") {
     return hp === 0
       ? `Direct hit! ${enemyName} is defeated!`
@@ -117,6 +131,9 @@ export function BattleScene({
   powersLocked,
   spending,
   crit = false,
+  charged = null,
+  onAttack,
+  autoUnleashMs = ATTACK_AUTO_UNLEASH_MS,
   theme,
   onUsePower,
   children,
@@ -132,6 +149,17 @@ export function BattleScene({
     const timer = setTimeout(() => setConfirming(null), 4000);
     return () => clearTimeout(timer);
   }, [confirming]);
+
+  // A charged strike can never stall the battle: unleash on a timer if the
+  // learner doesn't press ATTACK (accessibility + test determinism).
+  useEffect(() => {
+    if (!charged || !onAttack) {
+      return;
+    }
+    const timer = setTimeout(onAttack, autoUnleashMs);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- retrigger only on charge changes
+  }, [charged, autoUnleashMs]);
 
   const defeated = hp === 0;
   const spriteState: SpriteState = defeated
@@ -204,13 +232,18 @@ export function BattleScene({
             eventNonce={eventNonce}
             defeated={defeated}
             crit={crit}
+            charging={charged !== null}
             accent={accent}
           />
         ) : null}
         <div className="p-4">
           <div className="flex items-center gap-4">
             {!stage3d ? (
-              <div className="relative h-28 w-28 shrink-0 sm:h-32 sm:w-32">
+              <div
+                className={`relative h-28 w-28 shrink-0 sm:h-32 sm:w-32 ${
+                  charged ? "qf-charged" : ""
+                }`}
+              >
                 {enemy.imageUrl ? (
                   // eslint-disable-next-line @next/next/no-img-element -- signed, short-lived storage URL
                   <img
@@ -284,13 +317,28 @@ export function BattleScene({
             </span>
           </span>
           <span className="flex-1" />
-          {powerButton("FIFTY_FIFTY", fiftyFifty)}
-          {powerButton("SHIELD", shield)}
-          {powerButton("SKIP", skip)}
+          {charged && onAttack ? (
+            <button
+              type="button"
+              autoFocus
+              onClick={onAttack}
+              aria-label="Attack — unleash your charged strike"
+              className={`qf-attack-ready rounded-md px-4 py-1.5 text-sm font-black tracking-wide focus-visible:outline-2 focus-visible:outline-offset-2 ${theme.accentClass}`}
+              style={theme.accentStyle}
+            >
+              ⚡ {charged.crit ? "CRIT ATTACK!" : "Attack!"}
+            </button>
+          ) : (
+            <>
+              {powerButton("FIFTY_FIFTY", fiftyFifty)}
+              {powerButton("SHIELD", shield)}
+              {powerButton("SKIP", skip)}
+            </>
+          )}
         </div>
 
         <p role="status" aria-live="polite" className="mt-2 text-xs opacity-80">
-          {statusLine(enemy.name, event, hp, maxHp)}
+          {statusLine(enemy.name, event, hp, maxHp, charged !== null)}
         </p>
         </div>
       </section>

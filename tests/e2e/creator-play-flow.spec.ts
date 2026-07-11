@@ -109,6 +109,13 @@ test("creator builds and publishes a game; a learner completes it; results appea
   await learnerPage.getByRole("radio", { name: CORRECT_OPTION }).click();
   await learnerPage.getByRole("button", { name: "Submit answer" }).click();
 
+  // Correct answer charges a strike — unleash it. (Generous timeout: this
+  // is the first submission the freshly-booted server handles.)
+  await expect(learnerPage.getByText(/Your attack is charged/)).toBeVisible({
+    timeout: 10_000,
+  });
+  await learnerPage.getByRole("button", { name: /Attack/ }).click();
+
   await expect(learnerPage.getByText(/Correct!/)).toBeVisible();
   await expect(
     learnerPage.getByText("Bronchioles have no cartilage in their walls."),
@@ -118,11 +125,14 @@ test("creator builds and publishes a game; a learner completes it; results appea
   await expect(learnerPage.getByText(/Direct hit!/)).toBeVisible();
   await learnerPage.getByRole("button", { name: "Next" }).click();
 
-  // Second question: true/false.
+  // Second question: true/false. Deliberately do NOT press Attack — the
+  // auto-unleash timer must deliver the result on its own (a11y guarantee).
   await expect(learnerPage.getByText(TF_STEM)).toBeVisible();
   await learnerPage.getByRole("radio", { name: "True", exact: true }).click();
   await learnerPage.getByRole("button", { name: "Submit answer" }).click();
-  await expect(learnerPage.getByText(/Correct!/)).toBeVisible();
+  await expect(learnerPage.getByText(/Correct!/)).toBeVisible({
+    timeout: 10_000,
+  });
   // Answering the quest's last question defeats the enemy → interstitial.
   await learnerPage.getByRole("button", { name: "Continue" }).click();
   await expect(learnerPage.getByText("Enemy defeated!")).toBeVisible();

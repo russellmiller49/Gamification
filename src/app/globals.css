@@ -226,4 +226,25 @@
   .qf-strike-frame {
     animation: qf-strike 300ms ease-out;
   }
+  @keyframes qf-charge-pulse {
+    0%,
+    100% {
+      filter: drop-shadow(0 0 4px rgba(250, 204, 21, 0.5));
+    }
+    50% {
+      filter: drop-shadow(0 0 14px rgba(250, 204, 21, 0.95));
+    }
+  }
+  .qf-charged {
+    animation: qf-charge-pulse 1s ease-in-out infinite;
+  }
+  .qf-attack-ready {
+    animation: qf-charge-pulse 0.8s ease-in-out infinite;
+  }
+}
+
+/* Reduced motion: the charged state stays visible as a static glow. */
+.qf-charged,
+.qf-attack-ready {
+  filter: drop-shadow(0 0 8px rgba(250, 204, 21, 0.7));
 }

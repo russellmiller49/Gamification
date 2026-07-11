@@ -31,6 +31,8 @@ interface QuestionCardProps {
   theme: RuntimeTheme;
   /** Battle 50/50: options struck out and disabled (MCQ_SINGLE only). */
   eliminatedOptionIds?: string[];
+  /** Battle: a charged strike awaits — inputs lock, Submit hides. */
+  awaitingAttack?: boolean;
   onSubmit: (answer: LearnerAnswer, meta: { hintUsed: boolean }) => void;
   onNext: () => void;
   onRetry: () => void;
@@ -68,12 +70,15 @@ export function QuestionCard({
   nextLabel,
   theme,
   eliminatedOptionIds = [],
+  awaitingAttack = false,
   onSubmit,
   onNext,
   onRetry,
 }: QuestionCardProps) {
   const content = question.content;
-  const answered = feedback !== null;
+  // While a charged strike waits, the card behaves as answered (inputs
+  // locked) even though feedback hasn't been revealed yet.
+  const answered = feedback !== null || awaitingAttack;
 
   const [hintShown, setHintShown] = useState(false);
   const [single, setSingle] = useState<string | null>(null);
@@ -555,8 +560,12 @@ export function QuestionCard({
 
       {feedbackBanner()}
 
-      <div className="flex justify-end gap-2">
-        {answered && feedback?.canRetry ? (
+      <div className="flex items-center justify-end gap-2">
+        {awaitingAttack ? (
+          <p className="text-sm font-semibold opacity-80">
+            ⚡ Attack charged — unleash it!
+          </p>
+        ) : answered && feedback?.canRetry ? (
           <button
             type="button"
             onClick={onRetry}

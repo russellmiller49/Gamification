@@ -93,6 +93,7 @@ test("two-quest battle game unlocks islands sequentially via fast travel", async
   await expect(learnerPage.getByText("HP 1 / 1")).toBeVisible();
   await learnerPage.getByRole("radio", { name: "4", exact: true }).click();
   await learnerPage.getByRole("button", { name: "Submit answer" }).click();
+  await learnerPage.getByRole("button", { name: /Attack/ }).click();
   await expect(learnerPage.getByText(/Correct!/)).toBeVisible();
   await learnerPage.getByRole("button", { name: "Continue" }).click();
   await expect(learnerPage.getByText("Enemy defeated!")).toBeVisible();

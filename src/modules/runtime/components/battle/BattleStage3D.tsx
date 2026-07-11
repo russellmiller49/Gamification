@@ -28,6 +28,8 @@ interface BattleStage3DProps {
   eventNonce: number;
   defeated: boolean;
   crit: boolean;
+  /** A strike is charged — the hero crackles with energy until unleashed. */
+  charging?: boolean;
   /** Theme accent hex — tints ground + effects. */
   accent?: string | undefined;
 }
@@ -116,6 +118,7 @@ function StageScene({
   eventNonce,
   defeated,
   crit,
+  charging = false,
   accent,
 }: BattleStage3DProps) {
   const enemyModel = BESTIARY_3D[enemyKey];
@@ -207,6 +210,12 @@ function StageScene({
           position={[-1.7, 0, 0]}
           rotationY={Math.PI / 2}
         />
+        {charging ? (
+          <group position={[-1.7, 1.0, 0]}>
+            <Sparkles count={26} scale={1.8} size={7} speed={2.2} color="#facc15" />
+            <pointLight intensity={10} distance={4} color="#facc15" />
+          </group>
+        ) : null}
       </Lunge>
       <Lunge active={enemyLunge} direction={-1} nonce={eventNonce}>
         <Character3D

@@ -38,6 +38,7 @@ import type {
 import { toPlayerView } from "@/modules/runtime/player-view";
 import {
   BattleScene,
+  FEEDBACK_DELAY_MS,
   type BattleEnemyView,
   type BattleEvent,
 } from "@/modules/runtime/components/battle/BattleScene";
@@ -154,6 +155,17 @@ export function PlayerShell({
   }>({ kind: null, nonce: 0 });
   const [lastCrit, setLastCrit] = useState(false);
   const [spendingPower, setSpendingPower] = useState(false);
+  // Energy-attack flow: a correct answer in battle CHARGES a strike. The
+  // whole result (display updates + feedback) is held until the learner
+  // presses ATTACK (or auto-unleash fires) — pacing only, the server has
+  // already committed everything.
+  const [chargedStrike, setChargedStrike] = useState<{
+    crit: boolean;
+    apply: () => void;
+    feedback: FeedbackView;
+  } | null>(null);
+  const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const unleashGuardRef = useRef(false);
   const [currentQuestId, setCurrentQuestId] = useState<string | null>(null);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [feedback, setFeedback] = useState<FeedbackView | null>(null);
@@ -408,6 +420,52 @@ export function PlayerShell({
     }
   }
 
+  /**
+   * Route a graded result to the screen. Correct answers in battle are HELD
+   * as a charged strike — nothing visible (HP, score, feedback) updates
+   * until the ATTACK press applies it all at once. Wrong answers and
+   * non-battle games deliver immediately, exactly as before.
+   */
+  function deliverResult(delivered: {
+    isCorrect: boolean;
+    crit: boolean;
+    apply: () => void;
+    feedback: FeedbackView;
+  }) {
+    if (battleOn && delivered.isCorrect) {
+      unleashGuardRef.current = false;
+      setChargedStrike(delivered);
+      return;
+    }
+    delivered.apply();
+    setFeedback(delivered.feedback);
+  }
+
+  function unleashAttack() {
+    const held = chargedStrike;
+    // The click handler and the auto-unleash timer can race within one
+    // render — the ref guard makes exactly one of them win.
+    if (!held || unleashGuardRef.current) {
+      return;
+    }
+    unleashGuardRef.current = true;
+    setChargedStrike(null);
+    held.apply();
+    // Let the impact choreography land before the banner arrives.
+    feedbackTimerRef.current = setTimeout(() => {
+      feedbackTimerRef.current = null;
+      setFeedback(held.feedback);
+    }, FEEDBACK_DELAY_MS);
+  }
+
+  function clearHeldStrike() {
+    if (feedbackTimerRef.current) {
+      clearTimeout(feedbackTimerRef.current);
+      feedbackTimerRef.current = null;
+    }
+    setChargedStrike(null);
+  }
+
   async function handleSubmit(
     answer: LearnerAnswer,
     meta: { hintUsed: boolean },
@@ -481,43 +539,51 @@ export function PlayerShell({
       const firstAttempt = attempts === 1;
       const awarded = firstAttempt ? grade.pointsAwarded : 0;
 
+      // Record the attempt immediately (grading is done); everything the
+      // learner SEES goes through deliverResult so battle can hold it.
       setPreviewResponses(nextResponses);
-      setQuestStates(statesAfter);
-      setScore((previous) => previous + awarded);
-      if (becameSatisfied) {
-        setXpEarned((previous) => previous + questNode.xpReward);
-        if (!focusMode) {
-          setPendingQuestDone({
-            questId: item.questId,
-            title: questNode.title,
-            xpAwarded: questNode.xpReward,
-          });
-        }
-      }
-      setCompleted(allQuestsSatisfied(statesAfter));
-      if (grade.isCorrect || !canRetry) {
-        setResolvedIds((previous) =>
-          new Set(previous).add(item.activityNodeId),
-        );
-      }
-      if (battleOn) {
-        setBattleProgress(
-          computeBattleProgress(nextResponses, previewSpendRows),
-        );
-        setLastCrit(isCritRow(newRow));
-        setEnemyEvent((previous) => ({
-          kind: grade.isCorrect ? "hit" : canRetry ? "strike" : "wear",
-          nonce: previous.nonce + 1,
-        }));
-      }
-      setFeedback({
+      deliverResult({
         isCorrect: grade.isCorrect,
-        correctness: grade.correctness,
-        pointsAwarded: awarded,
-        explanation: canRetry ? null : node.question.explanation,
-        reveal: canRetry ? null : grade.reveal,
-        canRetry,
-        attemptsRemaining: Math.max(0, maxAttempts - attempts),
+        crit: isCritRow(newRow),
+        apply: () => {
+          setQuestStates(statesAfter);
+          setScore((previous) => previous + awarded);
+          if (becameSatisfied) {
+            setXpEarned((previous) => previous + questNode.xpReward);
+            if (!focusMode) {
+              setPendingQuestDone({
+                questId: item.questId,
+                title: questNode.title,
+                xpAwarded: questNode.xpReward,
+              });
+            }
+          }
+          setCompleted(allQuestsSatisfied(statesAfter));
+          if (grade.isCorrect || !canRetry) {
+            setResolvedIds((previous) =>
+              new Set(previous).add(item.activityNodeId),
+            );
+          }
+          if (battleOn) {
+            setBattleProgress(
+              computeBattleProgress(nextResponses, previewSpendRows),
+            );
+            setLastCrit(isCritRow(newRow));
+            setEnemyEvent((previous) => ({
+              kind: grade.isCorrect ? "hit" : canRetry ? "strike" : "wear",
+              nonce: previous.nonce + 1,
+            }));
+          }
+        },
+        feedback: {
+          isCorrect: grade.isCorrect,
+          correctness: grade.correctness,
+          pointsAwarded: awarded,
+          explanation: canRetry ? null : node.question.explanation,
+          reveal: canRetry ? null : grade.reveal,
+          canRetry,
+          attemptsRemaining: Math.max(0, maxAttempts - attempts),
+        },
       });
       return;
     }
@@ -563,34 +629,44 @@ export function PlayerShell({
       }
 
       const result = await response.json();
-      setQuestStates(result.progress.questStates);
-      setScore(result.progress.score);
-      setXpEarned(result.progress.xpEarned);
-      setCompleted(result.progress.completed);
-      if (!result.canRetry) {
-        setResolvedIds((previous) =>
-          new Set(previous).add(item.activityNodeId),
-        );
-      }
-      if (!focusMode) {
-        setPendingQuestDone(result.questJustSatisfied);
-      }
-      if (battleOn && result.battle) {
-        setBattleProgress(result.battle);
-        setLastCrit(Boolean(result.crit));
-        setEnemyEvent((previous) => ({
-          kind: result.isCorrect ? "hit" : result.canRetry ? "strike" : "wear",
-          nonce: previous.nonce + 1,
-        }));
-      }
-      setFeedback({
-        isCorrect: result.isCorrect,
-        correctness: result.correctness,
-        pointsAwarded: result.pointsAwarded,
-        explanation: result.explanation,
-        reveal: result.reveal,
-        canRetry: result.canRetry,
-        attemptsRemaining: result.attemptsRemaining,
+      deliverResult({
+        isCorrect: Boolean(result.isCorrect),
+        crit: Boolean(result.crit),
+        apply: () => {
+          setQuestStates(result.progress.questStates);
+          setScore(result.progress.score);
+          setXpEarned(result.progress.xpEarned);
+          setCompleted(result.progress.completed);
+          if (!result.canRetry) {
+            setResolvedIds((previous) =>
+              new Set(previous).add(item.activityNodeId),
+            );
+          }
+          if (!focusMode) {
+            setPendingQuestDone(result.questJustSatisfied);
+          }
+          if (battleOn && result.battle) {
+            setBattleProgress(result.battle);
+            setLastCrit(Boolean(result.crit));
+            setEnemyEvent((previous) => ({
+              kind: result.isCorrect
+                ? "hit"
+                : result.canRetry
+                  ? "strike"
+                  : "wear",
+              nonce: previous.nonce + 1,
+            }));
+          }
+        },
+        feedback: {
+          isCorrect: result.isCorrect,
+          correctness: result.correctness,
+          pointsAwarded: result.pointsAwarded,
+          explanation: result.explanation,
+          reveal: result.reveal,
+          canRetry: result.canRetry,
+          attemptsRemaining: result.attemptsRemaining,
+        },
       });
     } catch {
       toast.error("Connection problem — your answer wasn't saved. Try again.");
@@ -600,6 +676,7 @@ export function PlayerShell({
   }
 
   function handleRetry() {
+    clearHeldStrike();
     setFeedback(null);
     idempotencyKeyRef.current = null;
     questionShownAtRef.current = Date.now();
@@ -630,6 +707,7 @@ export function PlayerShell({
   }
 
   function handleNext() {
+    clearHeldStrike();
     setFeedback(null);
     idempotencyKeyRef.current = null;
     questionShownAtRef.current = Date.now();
@@ -972,9 +1050,13 @@ export function PlayerShell({
                 eligible: unresolvedInQuest > 1,
                 used: powerUsed("SKIP"),
               }}
-              powersLocked={submitting || feedback !== null}
+              powersLocked={
+                submitting || feedback !== null || chargedStrike !== null
+              }
               spending={spendingPower}
               crit={lastCrit}
+              charged={chargedStrike ? { crit: chargedStrike.crit } : null}
+              onAttack={unleashAttack}
               theme={effectiveTheme}
               onUsePower={handleSpendPower}
             >
@@ -989,6 +1071,7 @@ export function PlayerShell({
                 nextLabel={nextLabel}
                 theme={effectiveTheme}
                 eliminatedOptionIds={eliminatedOptionIds}
+                awaitingAttack={chargedStrike !== null}
                 onSubmit={handleSubmit}
                 onNext={handleNext}
                 onRetry={handleRetry}
