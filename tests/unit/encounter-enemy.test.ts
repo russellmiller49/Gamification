@@ -8,12 +8,13 @@ import {
 } from "@/modules/games/encounter";
 
 describe("enemyConfigSchema", () => {
-  it("defaults every field to null", () => {
+  it("defaults every field to null (and boss to false)", () => {
     expect(enemyConfigSchema.parse({})).toEqual({
       name: null,
       bestiaryKey: null,
       image: null,
       taunt: null,
+      boss: false,
     });
   });
 

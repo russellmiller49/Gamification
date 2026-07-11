@@ -57,7 +57,7 @@ test("creator builds and publishes a game; a learner completes it; results appea
     .getByLabel("Explanation (shown after answering)")
     .fill("Bronchioles have no cartilage in their walls.");
   await dialog.getByRole("button", { name: "Add question" }).click();
-  await expect(dialog).toBeHidden();
+  await expect(dialog).toBeHidden({ timeout: 15_000 });
   await expect(page.getByText(QUESTION_STEM)).toBeVisible();
   await expect(page.getByText(`Correct: ${CORRECT_OPTION}`)).toBeVisible();
 
@@ -70,7 +70,7 @@ test("creator builds and publishes a game; a learner completes it; results appea
   await tfDialog.getByLabel("Question", { exact: true }).fill(TF_STEM);
   // Default: "True" is the correct answer — keep it.
   await tfDialog.getByRole("button", { name: "Add question" }).click();
-  await expect(tfDialog).toBeHidden();
+  await expect(tfDialog).toBeHidden({ timeout: 15_000 });
   await expect(page.getByText(TF_STEM)).toBeVisible();
 
   // --- Enables battle mode (Customize panel) ----------------------------------

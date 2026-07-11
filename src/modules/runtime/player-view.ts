@@ -59,6 +59,8 @@ export interface PlayerEnemy {
   name: string | null;
   bestiaryKey: string | null;
   taunt: string | null;
+  /** Boss framing: intro cinematic (when a file exists) + boss styling. */
+  boss: boolean;
   imageAssetId: string | null;
   imageAlt: string | null;
   /** Resolved to a signed URL by the runtime service for custom art. */
@@ -221,6 +223,7 @@ export function toPlayerView(
               name: quest.encounter.enemy.name,
               bestiaryKey: quest.encounter.enemy.bestiaryKey,
               taunt: quest.encounter.enemy.taunt,
+              boss: quest.encounter.enemy.boss,
               imageAssetId: quest.encounter.enemy.image?.assetId ?? null,
               imageAlt: quest.encounter.enemy.image?.altText ?? null,
               imageUrl: null,

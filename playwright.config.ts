@@ -17,6 +17,10 @@ export default defineConfig({
   globalSetup: "./tests/e2e/global-setup.ts",
   timeout: 60_000,
   retries: process.env.CI ? 2 : 0,
+  // Serial: specs share one database and one creator account — parallel
+  // workers interleave server actions whose revalidations reset the other
+  // spec's in-flight dialog forms.
+  workers: 1,
   reporter: process.env.CI ? "github" : "list",
   use: {
     baseURL: E2E_BASE_URL,

@@ -158,12 +158,14 @@ describe("toPlayerView — battle enemy projection", () => {
       bestiaryKey: "void-serpent",
       image: null,
       taunt: "No specimen escapes my lab…",
+      boss: true,
     };
     const view = toPlayerView(definition, "seed");
     expect(view.chapters[0]!.quests[0]!.enemy).toEqual({
       name: "Nebula Leviathan",
       bestiaryKey: "void-serpent",
       taunt: "No specimen escapes my lab…",
+      boss: true,
       imageAssetId: null,
       imageAlt: null,
       imageUrl: null,

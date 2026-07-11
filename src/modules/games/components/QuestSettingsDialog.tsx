@@ -73,13 +73,14 @@ export function QuestSettingsDialog({
     enemy?.image ?? null,
   );
   const [taunt, setTaunt] = useState(enemy?.taunt ?? "");
+  const [boss, setBoss] = useState(enemy?.boss ?? false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   function buildEnemyConfig(): EncounterConfig["enemy"] {
     const name = enemyName.trim();
     const tauntText = taunt.trim();
-    if (!name && !bestiaryKey && !enemyImage && !tauntText) {
+    if (!name && !bestiaryKey && !enemyImage && !tauntText && !boss) {
       return null;
     }
     return {
@@ -87,6 +88,7 @@ export function QuestSettingsDialog({
       bestiaryKey: bestiaryKey || null,
       image: enemyImage,
       taunt: tauntText || null,
+      boss,
     };
   }
 
@@ -285,6 +287,16 @@ export function QuestSettingsDialog({
                 onChange={(event) => setTaunt(event.target.value)}
               />
             </div>
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={boss}
+                onChange={(event) => setBoss(event.target.checked)}
+                className="size-4 accent-primary"
+              />
+              Boss battle — plays an intro cinematic when one exists for this
+              creature
+            </label>
             <p className="text-xs text-muted-foreground">
               Shown only when Battle mode is on (Customize panel). Cosmetic —
               never affects grading. Republish to apply.

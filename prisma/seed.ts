@@ -213,6 +213,7 @@ async function main(): Promise<void> {
           bestiaryKey: "gloop",
           image: null,
           taunt: "Beep boop. Your systems will fail!",
+          boss: false,
         },
       },
     });
@@ -237,6 +238,7 @@ async function main(): Promise<void> {
           bestiaryKey: "void-serpent",
           image: null,
           taunt: "No specimen escapes my lab…",
+          boss: true,
         },
       },
     });

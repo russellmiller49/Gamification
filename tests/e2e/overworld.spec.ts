@@ -17,6 +17,9 @@ async function addMcq(page: Page, stem: string, correct: string) {
   await page.getByRole("button", { name: "Add question" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toBeVisible();
+  // Option rows render dynamically; a router.refresh from a preceding
+  // outline action can remount the dialog — wait for a stable form.
+  await expect(dialog.getByLabel("Option 1 text")).toBeVisible();
   await dialog.getByLabel("Question", { exact: true }).fill(stem);
   await dialog.getByLabel("Option 1 text").fill(correct);
   await dialog.getByLabel("Option 2 text").fill("Nope");
@@ -24,7 +27,9 @@ async function addMcq(page: Page, stem: string, correct: string) {
   await dialog.getByLabel("Option 4 text").fill("Never");
   await dialog.getByLabel("Mark option 1 as correct").click();
   await dialog.getByRole("button", { name: "Add question" }).click();
-  await expect(dialog).toBeHidden();
+  // Server action + refresh close the dialog; generous timeout for a busy
+  // machine (parallel builds make cold actions slow).
+  await expect(dialog).toBeHidden({ timeout: 15_000 });
 }
 
 test("two-quest battle game unlocks islands sequentially via fast travel", async ({
@@ -57,6 +62,11 @@ test("two-quest battle game unlocks islands sequentially via fast travel", async
   const quest2Row = page.getByRole("button", { name: "Quest 2", exact: true });
   await expect(quest2Row).toBeVisible();
   await quest2Row.click();
+  // Wait for the questions panel (CardTitle div) to switch to Quest 2
+  // before opening the dialog — selection re-renders would wipe the form.
+  await expect(
+    page.locator('[data-slot="card-title"]').filter({ hasText: /^Quest 2$/ }),
+  ).toBeVisible();
   await addMcq(page, Q2_STEM, "6");
 
   // Battle mode on.

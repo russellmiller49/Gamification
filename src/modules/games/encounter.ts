@@ -19,6 +19,8 @@ export const enemyConfigSchema = z
     bestiaryKey: z.enum(BESTIARY_KEYS).nullable().default(null),
     image: enemyImageSchema.nullable().default(null),
     taunt: z.string().trim().min(1).max(200).nullable().default(null),
+    /** Boss battles play an intro cinematic when one exists (cosmetic). */
+    boss: z.boolean().default(false),
   })
   .refine((enemy) => !(enemy.bestiaryKey && enemy.image), {
     message: "Choose a creature or upload art, not both",

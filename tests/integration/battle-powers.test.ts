@@ -65,6 +65,7 @@ async function battleFixture(
         bestiaryKey: "void-serpent",
         image: null,
         taunt: "Face me!",
+        boss: true,
       },
     },
   });

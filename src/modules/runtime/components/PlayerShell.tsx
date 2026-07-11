@@ -21,6 +21,11 @@ import {
   type PowerKind,
   type PowerSpendRow,
 } from "@/modules/runtime/battle";
+import { bossIntroFor } from "@/modules/runtime/cinematics";
+import {
+  BossIntro,
+  TitleLoopBackdrop,
+} from "@/modules/runtime/components/battle/BossIntro";
 import { BESTIARY, type BestiaryKey } from "@/modules/runtime/bestiary";
 import { gradeAnswer } from "@/modules/runtime/grading";
 import {
@@ -166,6 +171,13 @@ export function PlayerShell({
   } | null>(null);
   const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const unleashGuardRef = useRef(false);
+  // Boss-intro cinematic: once per session per quest (survives refresh).
+  const [bossIntro, setBossIntro] = useState<{
+    questId: string;
+    src: string;
+    enemyName: string;
+  } | null>(null);
+  const introsKey = `${storageKey}:intros`;
   const [currentQuestId, setCurrentQuestId] = useState<string | null>(null);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [feedback, setFeedback] = useState<FeedbackView | null>(null);
@@ -227,6 +239,71 @@ export function PlayerShell({
   );
   const correctCount = questStates.reduce((sum, s) => sum + s.correct, 0);
   const level = levelForXp(mechanics, xpEarned);
+
+  // Entering a fresh boss quest (no answers yet) plays its intro cinematic
+  // when a video exists for the creature. Deferred setState (timer) keeps
+  // the effect compiler-clean; the seen-list makes it once per session.
+  useEffect(() => {
+    if (phase !== "playing" || !battleOn || !currentQuestId || !playerView) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      const quest = playerView.chapters
+        .flatMap((chapter) => chapter.quests)
+        .find((candidate) => candidate.id === currentQuestId);
+      const enemy = quest?.enemy;
+      const src = enemy?.boss ? bossIntroFor(enemy.bestiaryKey) : null;
+      if (!src) {
+        return;
+      }
+      const state = questStates.find((s) => s.questId === currentQuestId);
+      if ((state?.answered ?? 0) > 0) {
+        return;
+      }
+      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        return;
+      }
+      try {
+        const seen: unknown = JSON.parse(
+          window.localStorage.getItem(introsKey) ?? "[]",
+        );
+        if (Array.isArray(seen) && seen.includes(currentQuestId)) {
+          return;
+        }
+      } catch {
+        // Unreadable seen-list — treat as unseen.
+      }
+      setBossIntro({
+        questId: currentQuestId,
+        src,
+        enemyName:
+          enemy?.name ?? defaultEnemyFor(currentQuestId).name,
+      });
+    }, 0);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- fires on quest entry; seen-list guards replays
+  }, [phase, currentQuestId, battleOn, playerView]);
+
+  function dismissBossIntro() {
+    if (!bossIntro) {
+      return;
+    }
+    try {
+      const seen: unknown = JSON.parse(
+        window.localStorage.getItem(introsKey) ?? "[]",
+      );
+      const list = Array.isArray(seen) ? seen : [];
+      window.localStorage.setItem(
+        introsKey,
+        JSON.stringify([...list, bossIntro.questId]),
+      );
+    } catch {
+      // Storage unavailable — the intro may replay next session; harmless.
+    }
+    setBossIntro(null);
+    // Crit timing starts when the learner can actually read the question.
+    questionShownAtRef.current = Date.now();
+  }
 
   const enterQuest = useCallback(
     (questId: string, items: PlayItem[], resolved: Set<string>) => {
@@ -363,6 +440,7 @@ export function PlayerShell({
         applySessionPayload(payload, focus);
       } else {
         window.localStorage.removeItem(storageKey);
+        window.localStorage.removeItem(`${storageKey}:intros`);
         window.localStorage.removeItem(focusStorageKey);
         setPhase("start");
       }
@@ -614,6 +692,7 @@ export function PlayerShell({
         if (code === "VERSION_MISMATCH") {
           toast.error("This game was updated. Starting a fresh session.");
           window.localStorage.removeItem(storageKey);
+          window.localStorage.removeItem(`${storageKey}:intros`);
           setPhase("start");
         } else if (code === "ALREADY_ANSWERED" || code === "SESSION_COMPLETED") {
           const stateResponse = await fetch(`/api/play/sessions/${sessionId}`);
@@ -720,6 +799,7 @@ export function PlayerShell({
       setPhase("questDone");
       if (mode === "live" && completed) {
         window.localStorage.removeItem(storageKey);
+        window.localStorage.removeItem(`${storageKey}:intros`);
       }
       return;
     }
@@ -728,6 +808,7 @@ export function PlayerShell({
       setPhase("complete");
       if (mode === "live") {
         window.localStorage.removeItem(storageKey);
+        window.localStorage.removeItem(`${storageKey}:intros`);
       }
       return;
     }
@@ -854,6 +935,7 @@ export function PlayerShell({
   function handleReplay() {
     if (mode === "live") {
       window.localStorage.removeItem(storageKey);
+      window.localStorage.removeItem(`${storageKey}:intros`);
       window.localStorage.removeItem(focusStorageKey);
       setSessionId(null);
     }
@@ -949,6 +1031,13 @@ export function PlayerShell({
       className={`flex min-h-screen flex-col ${effectiveTheme.shellClass}`}
       style={effectiveTheme.shellStyle}
     >
+      {bossIntro ? (
+        <BossIntro
+          src={bossIntro.src}
+          enemyName={bossIntro.enemyName}
+          onDone={dismissBossIntro}
+        />
+      ) : null}
       {!embed ? (
         <header className="flex items-center justify-between px-4 py-3">
           <p className="text-sm font-semibold opacity-80">{intro.title}</p>
@@ -996,17 +1085,20 @@ export function PlayerShell({
         ) : null}
 
         {phase === "start" ? (
-          <StartScreen
-            title={intro.title}
-            description={intro.description}
-            subject={intro.subject}
-            audience={intro.audience}
-            questionCount={allItems.length || intro.totals.activities}
-            theme={theme}
-            starting={starting}
-            offerFocusMode={mechanics.focusModeEnabled}
-            onStart={handleStart}
-          />
+          <>
+            {battleOn ? <TitleLoopBackdrop /> : null}
+            <StartScreen
+              title={intro.title}
+              description={intro.description}
+              subject={intro.subject}
+              audience={intro.audience}
+              questionCount={allItems.length || intro.totals.activities}
+              theme={theme}
+              starting={starting}
+              offerFocusMode={mechanics.focusModeEnabled}
+              onStart={handleStart}
+            />
+          </>
         ) : null}
 
         {phase === "map" && playerView ? (
