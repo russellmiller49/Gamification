@@ -26,6 +26,7 @@ import {
   BossIntro,
   TitleLoopBackdrop,
 } from "@/modules/runtime/components/battle/BossIntro";
+import { useSfx } from "@/modules/runtime/components/battle/useSfx";
 import { BESTIARY, type BestiaryKey } from "@/modules/runtime/bestiary";
 import { gradeAnswer } from "@/modules/runtime/grading";
 import {
@@ -198,6 +199,7 @@ export function PlayerShell({
   // Battle is presentation only, and focus mode strips it entirely.
   const battleOn = mechanics.battle.enabled && !focusMode;
   const capable3d = use3dCapable();
+  const sfx = useSfx();
 
   const questList = useMemo(
     () =>
@@ -512,8 +514,12 @@ export function PlayerShell({
   }) {
     if (battleOn && delivered.isCorrect) {
       unleashGuardRef.current = false;
+      sfx.play("charge");
       setChargedStrike(delivered);
       return;
+    }
+    if (battleOn && !delivered.isCorrect) {
+      sfx.play("counter");
     }
     delivered.apply();
     setFeedback(delivered.feedback);
@@ -528,8 +534,10 @@ export function PlayerShell({
     }
     unleashGuardRef.current = true;
     setChargedStrike(null);
+    sfx.play("attack");
     held.apply();
-    // Let the impact choreography land before the banner arrives.
+    // Impact lands ~320ms into the choreography; the banner follows it.
+    setTimeout(() => sfx.play(held.crit ? "crit" : "impact"), 320);
     feedbackTimerRef.current = setTimeout(() => {
       feedbackTimerRef.current = null;
       setFeedback(held.feedback);
@@ -794,6 +802,9 @@ export function PlayerShell({
     setLastCrit(false);
 
     if (pendingQuestDone) {
+      if (battleOn) {
+        sfx.play("victory");
+      }
       setQuestDone(pendingQuestDone);
       setPendingQuestDone(null);
       setPhase("questDone");
@@ -1149,6 +1160,8 @@ export function PlayerShell({
               crit={lastCrit}
               charged={chargedStrike ? { crit: chargedStrike.crit } : null}
               onAttack={unleashAttack}
+              sfxMuted={sfx.muted}
+              onToggleSfx={sfx.toggleMuted}
               theme={effectiveTheme}
               onUsePower={handleSpendPower}
             >

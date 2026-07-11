@@ -71,6 +71,9 @@ interface BattleSceneProps {
   onAttack?: () => void;
   /** Test hook — production always uses ATTACK_AUTO_UNLEASH_MS. */
   autoUnleashMs?: number;
+  /** Sound toggle (sound is opt-in; muted by default). */
+  sfxMuted: boolean;
+  onToggleSfx: () => void;
   theme: RuntimeTheme;
   onUsePower: (kind: PowerKind) => void;
   children: React.ReactNode;
@@ -134,6 +137,8 @@ export function BattleScene({
   charged = null,
   onAttack,
   autoUnleashMs = ATTACK_AUTO_UNLEASH_MS,
+  sfxMuted,
+  onToggleSfx,
   theme,
   onUsePower,
   children,
@@ -316,6 +321,16 @@ export function BattleScene({
                   : `· ${STREAK_PER_TOKEN} first-try streak = 1 token`}
             </span>
           </span>
+          <button
+            type="button"
+            onClick={onToggleSfx}
+            aria-pressed={!sfxMuted}
+            aria-label={sfxMuted ? "Turn sound on" : "Turn sound off"}
+            title={sfxMuted ? "Sound off" : "Sound on"}
+            className="rounded-md border px-2 py-1 text-xs focus-visible:outline-2 focus-visible:outline-offset-2"
+          >
+            {sfxMuted ? "🔇" : "🔊"}
+          </button>
           <span className="flex-1" />
           {charged && onAttack ? (
             <button
