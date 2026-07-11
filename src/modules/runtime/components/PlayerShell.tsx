@@ -44,9 +44,9 @@ import {
 import { use3dCapable } from "@/modules/runtime/components/battle/use3dCapable";
 import dynamic from "next/dynamic";
 
-// The 3D overworld ships in its own chunk; the 2D map is the fallback.
-const QuestMap3D = dynamic(
-  () => import("@/modules/runtime/components/battle/QuestMap3D"),
+// The walkable 3D overworld ships in its own chunk; the 2D map is the fallback.
+const WalkableOverworld = dynamic(
+  () => import("@/modules/runtime/components/battle/WalkableOverworld"),
   { ssr: false },
 );
 import { CompletionScreen } from "@/modules/runtime/components/CompletionScreen";
@@ -933,7 +933,7 @@ export function PlayerShell({
 
         {phase === "map" && playerView ? (
           battleOn && capable3d && !playerView.game.map ? (
-            <QuestMap3D
+            <WalkableOverworld
               view={playerView}
               questStates={questStates}
               theme={effectiveTheme}
