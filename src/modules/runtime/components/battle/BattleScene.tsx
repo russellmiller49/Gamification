@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import dynamic from "next/dynamic";
 
 import type { BestiaryKey } from "@/modules/runtime/bestiary";
 import type { BattleProgress, PowerKind } from "@/modules/runtime/battle";
@@ -10,6 +11,14 @@ import {
   BestiarySprite,
   type SpriteState,
 } from "@/modules/runtime/components/bestiary";
+
+import { use3dCapable } from "@/modules/runtime/components/battle/use3dCapable";
+
+// Heavy three.js bundle loads only when a battle actually renders in 3D.
+const BattleStage3D = dynamic(
+  () => import("@/modules/runtime/components/battle/BattleStage3D"),
+  { ssr: false },
+);
 
 /**
  * Battle presentation around the question card. Everything here is
@@ -50,6 +59,8 @@ interface BattleSceneProps {
   /** Disable power buttons (mid-submit, feedback showing, spending…). */
   powersLocked: boolean;
   spending: boolean;
+  /** Fast correct answer — the 3D stage plays the critical-hit variant. */
+  crit?: boolean;
   theme: RuntimeTheme;
   onUsePower: (kind: PowerKind) => void;
   children: React.ReactNode;
@@ -105,10 +116,14 @@ export function BattleScene({
   skip,
   powersLocked,
   spending,
+  crit = false,
   theme,
   onUsePower,
   children,
 }: BattleSceneProps) {
+  const capable3d = use3dCapable();
+  // Custom uploaded art has no rig — those enemies keep the 2D panel.
+  const stage3d = capable3d && enemy.bestiaryKey !== null && !enemy.imageUrl;
   const [confirming, setConfirming] = useState<PowerKind | null>(null);
   useEffect(() => {
     if (!confirming) {
@@ -180,66 +195,79 @@ export function BattleScene({
     <div className="w-full max-w-xl space-y-3">
       <section
         aria-label="Battle"
-        className="rounded-2xl border bg-black/5 p-4 dark:bg-white/5"
+        className="overflow-hidden rounded-2xl border bg-black/5 dark:bg-white/5"
       >
-        <div className="flex items-center gap-4">
-          <div className="relative h-28 w-28 shrink-0 sm:h-32 sm:w-32">
-            {enemy.imageUrl ? (
-              // eslint-disable-next-line @next/next/no-img-element -- signed, short-lived storage URL
-              <img
-                src={enemy.imageUrl}
-                alt=""
-                aria-hidden="true"
-                className={`qf-enemy qf-enemy--${spriteState} h-full w-full rounded-xl object-contain`}
-                key={`img:${eventNonce}`}
-              />
-            ) : enemy.bestiaryKey ? (
-              <span key={`sprite:${eventNonce}`} className="block h-full w-full">
-                <BestiarySprite
-                  bestiaryKey={enemy.bestiaryKey}
-                  state={spriteState}
-                  accent={accent}
-                />
-              </span>
+        {stage3d && enemy.bestiaryKey ? (
+          <BattleStage3D
+            enemyKey={enemy.bestiaryKey}
+            event={event}
+            eventNonce={eventNonce}
+            defeated={defeated}
+            crit={crit}
+            accent={accent}
+          />
+        ) : null}
+        <div className="p-4">
+          <div className="flex items-center gap-4">
+            {!stage3d ? (
+              <div className="relative h-28 w-28 shrink-0 sm:h-32 sm:w-32">
+                {enemy.imageUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element -- signed, short-lived storage URL
+                  <img
+                    src={enemy.imageUrl}
+                    alt=""
+                    aria-hidden="true"
+                    className={`qf-enemy qf-enemy--${spriteState} h-full w-full rounded-xl object-contain`}
+                    key={`img:${eventNonce}`}
+                  />
+                ) : enemy.bestiaryKey ? (
+                  <span key={`sprite:${eventNonce}`} className="block h-full w-full">
+                    <BestiarySprite
+                      bestiaryKey={enemy.bestiaryKey}
+                      state={spriteState}
+                      accent={accent}
+                    />
+                  </span>
+                ) : null}
+                {event === "hit" || event === "wear" ? (
+                  <span
+                    key={`dmg:${eventNonce}`}
+                    aria-hidden="true"
+                    className="qf-damage-number pointer-events-none absolute -top-1 right-0 text-lg font-black text-rose-500"
+                  >
+                    {event === "hit" ? "-1" : "tired!"}
+                  </span>
+                ) : null}
+              </div>
             ) : null}
-            {event === "hit" || event === "wear" ? (
-              <span
-                key={`dmg:${eventNonce}`}
-                aria-hidden="true"
-                className="qf-damage-number pointer-events-none absolute -top-1 right-0 text-lg font-black text-rose-500"
-              >
-                {event === "hit" ? "-1" : "tired!"}
-              </span>
-            ) : null}
-          </div>
 
-          <div className="min-w-0 flex-1 space-y-2">
-            <div className="flex items-baseline justify-between gap-2">
-              <p className="truncate text-base font-bold">{enemy.name}</p>
-              <p className="whitespace-nowrap text-sm font-semibold tabular-nums">
-                HP {hp} / {maxHp}
-              </p>
-            </div>
-            <div
-              role="progressbar"
-              aria-label={`${enemy.name} health`}
-              aria-valuenow={hp}
-              aria-valuemin={0}
-              aria-valuemax={maxHp}
-              className="h-3 w-full overflow-hidden rounded-full bg-black/15 dark:bg-white/15"
-            >
+            <div className="min-w-0 flex-1 space-y-2">
+              <div className="flex items-baseline justify-between gap-2">
+                <p className="truncate text-base font-bold">{enemy.name}</p>
+                <p className="whitespace-nowrap text-sm font-semibold tabular-nums">
+                  HP {hp} / {maxHp}
+                </p>
+              </div>
               <div
-                className="qf-hp-fill h-full rounded-full bg-rose-500"
-                style={{ width: `${hpPercent}%` }}
-              />
+                role="progressbar"
+                aria-label={`${enemy.name} health`}
+                aria-valuenow={hp}
+                aria-valuemin={0}
+                aria-valuemax={maxHp}
+                className="h-3 w-full overflow-hidden rounded-full bg-black/15 dark:bg-white/15"
+              >
+                <div
+                  className="qf-hp-fill h-full rounded-full bg-rose-500"
+                  style={{ width: `${hpPercent}%` }}
+                />
+              </div>
+              {showTaunt && enemy.taunt && !defeated ? (
+                <p className="rounded-lg border bg-background/70 px-2.5 py-1.5 text-xs italic">
+                  “{enemy.taunt}”
+                </p>
+              ) : null}
             </div>
-            {showTaunt && enemy.taunt && !defeated ? (
-              <p className="rounded-lg border bg-background/70 px-2.5 py-1.5 text-xs italic">
-                “{enemy.taunt}”
-              </p>
-            ) : null}
           </div>
-        </div>
 
         <div className="mt-3 flex flex-wrap items-center gap-2 border-t pt-3">
           <span
@@ -264,6 +292,7 @@ export function BattleScene({
         <p role="status" aria-live="polite" className="mt-2 text-xs opacity-80">
           {statusLine(enemy.name, event, hp, maxHp)}
         </p>
+        </div>
       </section>
 
       <div

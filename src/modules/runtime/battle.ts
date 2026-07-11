@@ -29,11 +29,30 @@ export const STREAK_PER_TOKEN = 2;
 export const TOKEN_CAP = 9;
 export const POWER_COST = 1;
 export const SHIELD_EXTRA_ATTEMPTS = 1;
+/**
+ * A first-attempt correct inside this window is a CRITICAL HIT: it counts
+ * double toward the token streak (speed is rewarded, slowness never
+ * punished). responseTimeMs is client-reported, so crits are deliberately
+ * limited to pacing assist tokens — never scores.
+ */
+export const CRIT_WINDOW_MS = 12_000;
 
 export interface BattleResponseRow {
   activityNodeId: string;
   isCorrect: boolean;
   attemptNumber: number;
+  responseTimeMs?: number | null;
+}
+
+/** Fast + right + first try = crit. */
+export function isCritRow(row: BattleResponseRow): boolean {
+  return (
+    row.attemptNumber === 1 &&
+    row.isCorrect &&
+    row.responseTimeMs !== null &&
+    row.responseTimeMs !== undefined &&
+    row.responseTimeMs <= CRIT_WINDOW_MS
+  );
 }
 
 export interface PowerSpendRow {
@@ -51,27 +70,35 @@ export interface BattleProgress {
 
 /**
  * Streaks count FIRST attempts only, in submission order: a correct first
- * attempt extends the run, a wrong one resets it, and retry rows
- * (attemptNumber > 1) neither extend nor break it. `rows` must be ordered by
- * creation time.
+ * attempt extends the run (a CRIT counts double), a wrong one resets it,
+ * and retry rows (attemptNumber > 1) neither extend nor break it. `streak`
+ * is the charge units of the current unbroken run. `rows` must be ordered
+ * by creation time.
  */
 export function computeBattleProgress(
   responses: BattleResponseRow[],
   spends: PowerSpendRow[],
 ): BattleProgress {
   let streak = 0;
+  let charge = 0; // units toward the next token within the current run
   let tokensEarned = 0;
   for (const row of responses) {
     if (row.attemptNumber !== 1) {
       continue;
     }
     if (row.isCorrect) {
-      streak += 1;
-      if (streak % STREAK_PER_TOKEN === 0 && tokensEarned < TOKEN_CAP) {
-        tokensEarned += 1;
+      const units = isCritRow(row) ? 2 : 1;
+      streak += units;
+      charge += units;
+      while (charge >= STREAK_PER_TOKEN) {
+        charge -= STREAK_PER_TOKEN;
+        if (tokensEarned < TOKEN_CAP) {
+          tokensEarned += 1;
+        }
       }
     } else {
       streak = 0;
+      charge = 0;
     }
   }
   const tokensSpent = spends.length * POWER_COST;

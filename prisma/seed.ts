@@ -408,21 +408,16 @@ async function main(): Promise<void> {
       bytes: Buffer.from(mapSvg, "utf-8"),
       altText: "Star map with a green launch planet and a purple ringed planet",
     });
+    // NOTE: mapAsset stays in the library as 2D-map demo material, but the
+    // game itself ships without a mapConfig so the 3D battle overworld
+    // renders (a configured 2D image map deliberately overrides it).
+    void mapAsset;
     await updateGameCustomization(creator.id, game.id, {
       themeConfig: {
         accentColor: "#38bdf8",
         backgroundColor: null,
         xpLabel: null,
         completionMessage: "Mission accomplished!",
-      },
-      mapConfig: {
-        assetId: mapAsset.id,
-        altText:
-          "Star map with a green launch planet and a purple ringed planet",
-        nodes: [
-          { questId: launchQuest.id, x: 25, y: 60 },
-          { questId: labQuest.id, x: 70, y: 35.5 },
-        ],
       },
       mechanics: {
         showXp: true,

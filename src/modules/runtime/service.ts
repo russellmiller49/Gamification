@@ -17,6 +17,7 @@ import {
   computeBattleProgress,
   extraAttemptsByNode,
   fiftyFiftyEligible,
+  isCritRow,
   pickFiftyFiftyEliminations,
   POWER_COST,
   SHIELD_EXTRA_ATTEMPTS,
@@ -98,6 +99,8 @@ export interface SubmitResult {
   questJustSatisfied: { questId: string; title: string; xpAwarded: number } | null;
   /** Null when the snapshot's battle mechanic is off. */
   battle: BattleProgress | null;
+  /** Battle CRIT: first attempt, correct, and fast (cosmetic + token pace). */
+  crit: boolean;
   progress: Omit<SessionProgress, "answered" | "battle">;
 }
 
@@ -352,7 +355,7 @@ async function replayedResult(
   }
   const responses = await prisma.questionResponse.findMany({
     where: { sessionId: session.id },
-    select: { activityNodeId: true, isCorrect: true, attemptNumber: true },
+    select: { activityNodeId: true, isCorrect: true, attemptNumber: true, responseTimeMs: true },
     orderBy: { createdAt: "asc" },
   });
   const states = computeQuestStates(
@@ -385,6 +388,12 @@ async function replayedResult(
     explanation: canRetry ? null : found.activity.question.explanation,
     questJustSatisfied: null,
     battle: battleProgressOf(battle, responses),
+    crit: isCritRow({
+      activityNodeId: stored.activityNodeId,
+      isCorrect: stored.isCorrect,
+      attemptNumber: stored.attemptNumber,
+      responseTimeMs: stored.responseTimeMs,
+    }),
     progress: progressOf(session, states),
   };
 }
@@ -506,6 +515,7 @@ export async function submitResponse(
           activityNodeId: true,
           isCorrect: true,
           attemptNumber: true,
+          responseTimeMs: true,
         },
         // Submission order — battle streak math depends on it.
         orderBy: { createdAt: "asc" },
@@ -579,6 +589,12 @@ export async function submitResponse(
       explanation: canRetry ? null : question.explanation,
       questJustSatisfied,
       battle: battleAfter,
+      crit: isCritRow({
+        activityNodeId: activity.id,
+        isCorrect: grade.isCorrect,
+        attemptNumber,
+        responseTimeMs: input.responseTimeMs ?? null,
+      }),
       progress: progressOf(updatedSession, statesAfter),
     };
   } catch (error) {
@@ -696,7 +712,7 @@ export async function spendPower(
     const battle = await loadBattleContext(prisma, sessionId, definition);
     const responses = await prisma.questionResponse.findMany({
       where: { sessionId },
-      select: { activityNodeId: true, isCorrect: true, attemptNumber: true },
+      select: { activityNodeId: true, isCorrect: true, attemptNumber: true, responseTimeMs: true },
       orderBy: { createdAt: "asc" },
     });
     return {
@@ -729,7 +745,7 @@ export async function spendPower(
       const battle = await loadBattleContext(tx, sessionId, definition);
       const responses = await tx.questionResponse.findMany({
         where: { sessionId },
-        select: { activityNodeId: true, isCorrect: true, attemptNumber: true },
+        select: { activityNodeId: true, isCorrect: true, attemptNumber: true, responseTimeMs: true },
         orderBy: { createdAt: "asc" },
       });
       const progress = computeBattleProgress(responses, battle.spends);
@@ -847,7 +863,7 @@ export async function spendPower(
         const battle = await loadBattleContext(prisma, sessionId, definition);
         const responses = await prisma.questionResponse.findMany({
           where: { sessionId },
-          select: { activityNodeId: true, isCorrect: true, attemptNumber: true },
+          select: { activityNodeId: true, isCorrect: true, attemptNumber: true, responseTimeMs: true },
           orderBy: { createdAt: "asc" },
         });
         return {

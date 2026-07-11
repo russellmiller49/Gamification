@@ -3,10 +3,12 @@ import { describe, expect, it } from "vitest";
 import type { McqSingleContent } from "@/modules/questions/content-schemas";
 import {
   computeBattleProgress,
+  CRIT_WINDOW_MS,
   defaultEnemyFor,
   enemyHpFor,
   extraAttemptsByNode,
   fiftyFiftyEligible,
+  isCritRow,
   pickFiftyFiftyEliminations,
   STREAK_PER_TOKEN,
   TOKEN_CAP,
@@ -74,6 +76,34 @@ describe("computeBattleProgress", () => {
     expect(progress.tokensEarned).toBe(1);
     expect(progress.tokensSpent).toBe(2);
     expect(progress.tokensAvailable).toBe(0);
+  });
+
+  it("a CRIT counts double toward the streak charge", () => {
+    const fast = { ...row("a", true), responseTimeMs: CRIT_WINDOW_MS - 1 };
+    const progress = computeBattleProgress([fast], []);
+    // One crit = 2 units = a full token at STREAK_PER_TOKEN=2.
+    expect(progress.streak).toBe(2);
+    expect(progress.tokensEarned).toBe(1);
+  });
+
+  it("crit charge never skips token boundaries", () => {
+    // slow correct (1) + crit (2) = 3 units → 1 token + 1 unit leftover.
+    const rows = [
+      { ...row("a", true), responseTimeMs: CRIT_WINDOW_MS + 1 },
+      { ...row("b", true), responseTimeMs: 1000 },
+    ];
+    const progress = computeBattleProgress(rows, []);
+    expect(progress.tokensEarned).toBe(1);
+    expect(progress.streak).toBe(3);
+  });
+
+  it("slow answers and missing timings are never crits", () => {
+    expect(isCritRow({ ...row("a", true), responseTimeMs: CRIT_WINDOW_MS + 1 })).toBe(false);
+    expect(isCritRow(row("a", true))).toBe(false);
+    expect(isCritRow({ ...row("a", true), responseTimeMs: null })).toBe(false);
+    expect(isCritRow({ ...row("a", false), responseTimeMs: 100 })).toBe(false);
+    expect(isCritRow({ ...row("a", true, 2), responseTimeMs: 100 })).toBe(false);
+    expect(isCritRow({ ...row("a", true), responseTimeMs: 100 })).toBe(true);
   });
 });
 

@@ -14,6 +14,7 @@ import {
   enemyHpFor,
   extraAttemptsByNode,
   fiftyFiftyEligible,
+  isCritRow,
   pickFiftyFiftyEliminations,
   POWER_COST,
   type BattleProgress,
@@ -40,6 +41,14 @@ import {
   type BattleEnemyView,
   type BattleEvent,
 } from "@/modules/runtime/components/battle/BattleScene";
+import { use3dCapable } from "@/modules/runtime/components/battle/use3dCapable";
+import dynamic from "next/dynamic";
+
+// The 3D overworld ships in its own chunk; the 2D map is the fallback.
+const QuestMap3D = dynamic(
+  () => import("@/modules/runtime/components/battle/QuestMap3D"),
+  { ssr: false },
+);
 import { CompletionScreen } from "@/modules/runtime/components/CompletionScreen";
 import { QuestDoneScreen } from "@/modules/runtime/components/QuestDoneScreen";
 import { QuestMap } from "@/modules/runtime/components/QuestMap";
@@ -125,7 +134,12 @@ export function PlayerShell({
   const [resolvedIds, setResolvedIds] = useState<Set<string>>(new Set());
   // Preview grading needs the running attempt list to recompute quest states.
   const [previewResponses, setPreviewResponses] = useState<
-    { activityNodeId: string; isCorrect: boolean; attemptNumber: number }[]
+    {
+      activityNodeId: string;
+      isCorrect: boolean;
+      attemptNumber: number;
+      responseTimeMs: number;
+    }[]
   >([]);
   // Battle mode (presentation over the encounter engine).
   const [battleProgress, setBattleProgress] = useState<BattleProgress | null>(
@@ -138,6 +152,7 @@ export function PlayerShell({
     kind: BattleEvent;
     nonce: number;
   }>({ kind: null, nonce: 0 });
+  const [lastCrit, setLastCrit] = useState(false);
   const [spendingPower, setSpendingPower] = useState(false);
   const [currentQuestId, setCurrentQuestId] = useState<string | null>(null);
   const [currentIndex, setCurrentIndex] = useState(0);
@@ -158,6 +173,7 @@ export function PlayerShell({
   const effectiveTheme = focusMode ? FOCUS_THEME : theme;
   // Battle is presentation only, and focus mode strips it entirely.
   const battleOn = mechanics.battle.enabled && !focusMode;
+  const capable3d = use3dCapable();
 
   const questList = useMemo(
     () =>
@@ -424,14 +440,14 @@ export function PlayerShell({
       const priorAttempts =
         rollupAttempts(previewResponses).get(item.activityNodeId)?.attempts ?? 0;
       const attempts = priorAttempts + 1;
-      const nextResponses = [
-        ...previewResponses,
-        {
-          activityNodeId: item.activityNodeId,
-          isCorrect: grade.isCorrect,
-          attemptNumber: attempts,
-        },
-      ];
+      const previewShownAt = questionShownAtRef.current ?? Date.now();
+      const newRow = {
+        activityNodeId: item.activityNodeId,
+        isCorrect: grade.isCorrect,
+        attemptNumber: attempts,
+        responseTimeMs: Math.max(1, Date.now() - previewShownAt),
+      };
+      const nextResponses = [...previewResponses, newRow];
       const previewSpendRows: PowerSpendRow[] = spentPowers.map((spend) => ({
         activityNodeId: spend.activityNodeId,
         kind: spend.kind,
@@ -488,6 +504,7 @@ export function PlayerShell({
         setBattleProgress(
           computeBattleProgress(nextResponses, previewSpendRows),
         );
+        setLastCrit(isCritRow(newRow));
         setEnemyEvent((previous) => ({
           kind: grade.isCorrect ? "hit" : canRetry ? "strike" : "wear",
           nonce: previous.nonce + 1,
@@ -560,6 +577,7 @@ export function PlayerShell({
       }
       if (battleOn && result.battle) {
         setBattleProgress(result.battle);
+        setLastCrit(Boolean(result.crit));
         setEnemyEvent((previous) => ({
           kind: result.isCorrect ? "hit" : result.canRetry ? "strike" : "wear",
           nonce: previous.nonce + 1,
@@ -586,6 +604,7 @@ export function PlayerShell({
     idempotencyKeyRef.current = null;
     questionShownAtRef.current = Date.now();
     setEnemyEvent((previous) => ({ kind: null, nonce: previous.nonce }));
+    setLastCrit(false);
     setRetryNonce((nonce) => nonce + 1);
   }
 
@@ -615,6 +634,7 @@ export function PlayerShell({
     idempotencyKeyRef.current = null;
     questionShownAtRef.current = Date.now();
     setEnemyEvent((previous) => ({ kind: null, nonce: previous.nonce }));
+    setLastCrit(false);
 
     if (pendingQuestDone) {
       setQuestDone(pendingQuestDone);
@@ -912,14 +932,25 @@ export function PlayerShell({
         ) : null}
 
         {phase === "map" && playerView ? (
-          <QuestMap
-            view={playerView}
-            questStates={questStates}
-            theme={effectiveTheme}
-            onEnterQuest={(questId) =>
-              enterQuest(questId, allItems, resolvedIds)
-            }
-          />
+          battleOn && capable3d && !playerView.game.map ? (
+            <QuestMap3D
+              view={playerView}
+              questStates={questStates}
+              theme={effectiveTheme}
+              onEnterQuest={(questId) =>
+                enterQuest(questId, allItems, resolvedIds)
+              }
+            />
+          ) : (
+            <QuestMap
+              view={playerView}
+              questStates={questStates}
+              theme={effectiveTheme}
+              onEnterQuest={(questId) =>
+                enterQuest(questId, allItems, resolvedIds)
+              }
+            />
+          )
         ) : null}
 
         {phase === "playing" && currentItem ? (
@@ -943,6 +974,7 @@ export function PlayerShell({
               }}
               powersLocked={submitting || feedback !== null}
               spending={spendingPower}
+              crit={lastCrit}
               theme={effectiveTheme}
               onUsePower={handleSpendPower}
             >
