@@ -15,6 +15,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import type {
+  HotspotDraft,
+  LabelingDraft,
   MatchingDraft,
   McqMultiDraft,
   McqSingleDraft,
@@ -588,6 +590,222 @@ export function MatchingEditor({ draft, onChange }: EditorProps<MatchingDraft>) 
           label="Partial credit per correct pair"
         />
       </div>
+    </fieldset>
+  );
+}
+
+interface ImageEditorProps<D> extends EditorProps<D> {
+  imageUrl: string | null;
+}
+
+function NeedsImageNotice() {
+  return (
+    <p className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
+      Attach an image below first — this question type places its answer areas
+      on the image.
+    </p>
+  );
+}
+
+export function HotspotEditor({
+  draft,
+  onChange,
+  imageUrl,
+}: ImageEditorProps<HotspotDraft>) {
+  if (!imageUrl) {
+    return <NeedsImageNotice />;
+  }
+  return (
+    <fieldset className="space-y-2">
+      <legend className="text-sm font-medium">
+        Hotspot regions{" "}
+        <span className="font-normal text-muted-foreground">
+          (click the image to add a region; at least one must be correct)
+        </span>
+      </legend>
+      <div className="relative inline-block max-w-full overflow-hidden rounded-lg border">
+        {/* eslint-disable-next-line @next/next/no-img-element -- signed storage URL */}
+        <img
+          src={imageUrl}
+          alt="Question"
+          className="block max-h-80 w-full cursor-crosshair object-contain"
+          onClick={(event) => {
+            const rect = event.currentTarget.getBoundingClientRect();
+            const cx = ((event.clientX - rect.left) / rect.width) * 100;
+            const cy = ((event.clientY - rect.top) / rect.height) * 100;
+            const width = 20;
+            const height = 20;
+            onChange({
+              ...draft,
+              regions: [
+                ...draft.regions,
+                {
+                  label: `Region ${draft.regions.length + 1}`,
+                  x: Math.max(0, Math.min(100 - width, cx - width / 2)),
+                  y: Math.max(0, Math.min(100 - height, cy - height / 2)),
+                  width,
+                  height,
+                  correct: draft.regions.length === 0,
+                },
+              ],
+            });
+          }}
+        />
+        {draft.regions.map((region, index) => (
+          <span
+            key={index}
+            aria-hidden
+            className={`pointer-events-none absolute rounded border-2 ${
+              region.correct
+                ? "border-green-500 bg-green-500/20"
+                : "border-red-500 bg-red-500/10"
+            }`}
+            style={{
+              left: `${region.x}%`,
+              top: `${region.y}%`,
+              width: `${region.width}%`,
+              height: `${region.height}%`,
+            }}
+          />
+        ))}
+      </div>
+      <ul className="space-y-2">
+        {draft.regions.map((region, index) => (
+          <li key={index} className="flex flex-wrap items-center gap-2">
+            <Input
+              value={region.label}
+              aria-label={`Region ${index + 1} label`}
+              placeholder="Region label"
+              className="max-w-xs"
+              onChange={(event) => {
+                const regions = [...draft.regions];
+                regions[index] = { ...region, label: event.target.value };
+                onChange({ ...draft, regions });
+              }}
+            />
+            <CheckboxRow
+              id={`hotspot-correct-${index}`}
+              checked={region.correct}
+              onChange={(correct) => {
+                const regions = [...draft.regions];
+                regions[index] = { ...region, correct };
+                onChange({ ...draft, regions });
+              }}
+              label="Correct"
+            />
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={draft.regions.length <= 1}
+              onClick={() =>
+                onChange({
+                  ...draft,
+                  regions: draft.regions.filter((_, i) => i !== index),
+                })
+              }
+            >
+              Remove
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </fieldset>
+  );
+}
+
+export function LabelingEditor({
+  draft,
+  onChange,
+  imageUrl,
+}: ImageEditorProps<LabelingDraft>) {
+  if (!imageUrl) {
+    return <NeedsImageNotice />;
+  }
+  return (
+    <fieldset className="space-y-2">
+      <legend className="text-sm font-medium">
+        Labeling pins{" "}
+        <span className="font-normal text-muted-foreground">
+          (click the image to add a numbered pin; learners match labels to
+          pins)
+        </span>
+      </legend>
+      <div className="relative inline-block max-w-full overflow-hidden rounded-lg border">
+        {/* eslint-disable-next-line @next/next/no-img-element -- signed storage URL */}
+        <img
+          src={imageUrl}
+          alt="Question"
+          className="block max-h-80 w-full cursor-crosshair object-contain"
+          onClick={(event) => {
+            if (draft.pins.length >= 15) {
+              return;
+            }
+            const rect = event.currentTarget.getBoundingClientRect();
+            onChange({
+              ...draft,
+              pins: [
+                ...draft.pins,
+                {
+                  label: `Label ${draft.pins.length + 1}`,
+                  x: ((event.clientX - rect.left) / rect.width) * 100,
+                  y: ((event.clientY - rect.top) / rect.height) * 100,
+                },
+              ],
+            });
+          }}
+        />
+        {draft.pins.map((pin, index) => (
+          <span
+            key={index}
+            aria-hidden
+            className="pointer-events-none absolute flex size-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-white bg-blue-600 text-xs font-bold text-white shadow"
+            style={{ left: `${pin.x}%`, top: `${pin.y}%` }}
+          >
+            {index + 1}
+          </span>
+        ))}
+      </div>
+      <ul className="space-y-2">
+        {draft.pins.map((pin, index) => (
+          <li key={index} className="flex items-center gap-2">
+            <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-blue-600 text-xs font-bold text-white">
+              {index + 1}
+            </span>
+            <Input
+              value={pin.label}
+              aria-label={`Pin ${index + 1} correct label`}
+              placeholder="Correct label"
+              className="max-w-xs"
+              onChange={(event) => {
+                const pins = [...draft.pins];
+                pins[index] = { ...pin, label: event.target.value };
+                onChange({ ...draft, pins });
+              }}
+            />
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={draft.pins.length <= 2}
+              onClick={() =>
+                onChange({
+                  ...draft,
+                  pins: draft.pins.filter((_, i) => i !== index),
+                })
+              }
+            >
+              Remove
+            </Button>
+          </li>
+        ))}
+        <CheckboxRow
+          id="labeling-partial"
+          checked={draft.partialCredit}
+          onChange={(partialCredit) => onChange({ ...draft, partialCredit })}
+          label="Partial credit per correct pin"
+        />
+      </ul>
     </fieldset>
   );
 }

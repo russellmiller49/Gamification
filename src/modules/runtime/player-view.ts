@@ -27,7 +27,17 @@ export type PlayerQuestionContent =
   | { kind: "NUMERIC"; unitLabel: string }
   | { kind: "SHORT_TEXT" }
   | { kind: "ORDERING"; items: PlayerOption[] }
-  | { kind: "MATCHING"; lefts: PlayerOption[]; rights: PlayerOption[] };
+  | { kind: "MATCHING"; lefts: PlayerOption[]; rights: PlayerOption[] }
+  // HOTSPOT: NO region geometry ships — the learner clicks, the server tests
+  // membership. Only region count (for optional "N regions" hinting) leaks.
+  | { kind: "HOTSPOT"; regionCount: number }
+  // LABELING: pin positions ship (needed to render pins) but NOT which label
+  // is correct. The label bank ships shuffled; the player assigns labels.
+  | {
+      kind: "LABELING";
+      pins: { pinId: string; x: number; y: number }[];
+      labels: { labelId: string; text: string }[];
+    };
 
 export interface PlayerQuestion {
   questionId: string;
@@ -199,6 +209,25 @@ function projectContent(
           content.pairs.map((pair) => ({ id: pair.rightId, text: pair.right })),
           seed,
         ),
+      };
+    case "HOTSPOT":
+      // Region geometry IS the answer — never ships. Only the count.
+      return { kind: "HOTSPOT", regionCount: content.regions.length };
+    case "LABELING":
+      return {
+        kind: "LABELING",
+        // Pin positions ship in authored order (needed to place markers);
+        // the correct label per pin does NOT.
+        pins: content.pins.map((pin) => ({
+          pinId: pin.pinId,
+          x: pin.x,
+          y: pin.y,
+        })),
+        // The label bank ships shuffled so pin order can't leak the answer.
+        labels: shuffleAvoidingIdentity(
+          content.pins.map((pin) => ({ id: pin.labelId, text: pin.label })),
+          seed,
+        ).map(({ id, text }) => ({ labelId: id, text })),
       };
   }
 }

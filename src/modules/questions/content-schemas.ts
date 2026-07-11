@@ -176,6 +176,81 @@ export const matchingContentSchema = z
 export type MatchingContent = z.infer<typeof matchingContentSchema>;
 
 // ---------------------------------------------------------------------------
+// HOTSPOT — click the correct region on the question's image. Regions are
+// axis-aligned rectangles in PERCENT of the image (0-100), so they scale
+// with any rendered size. A click inside ANY correct region is correct.
+// Region ids/geometry are stripped from the player view (they'd reveal the
+// answer); the player reports a click point and the server tests membership.
+// ---------------------------------------------------------------------------
+
+export const hotspotRegionSchema = z
+  .object({
+    id: z.string().min(1),
+    label: z.string().trim().min(1).max(120),
+    x: z.number().min(0).max(100),
+    y: z.number().min(0).max(100),
+    width: z.number().min(0.5).max(100),
+    height: z.number().min(0.5).max(100),
+    correct: z.boolean().default(false),
+  })
+  .refine((r) => r.x + r.width <= 100.01 && r.y + r.height <= 100.01, {
+    message: "region must stay within the image",
+    path: ["width"],
+  });
+
+export const hotspotContentSchema = z
+  .object({
+    kind: z.literal("HOTSPOT"),
+    regions: z.array(hotspotRegionSchema).min(1).max(20),
+  })
+  .refine((c) => c.regions.some((r) => r.correct), {
+    message: "at least one region must be marked correct",
+    path: ["regions"],
+  })
+  .refine(
+    (c) => new Set(c.regions.map((r) => r.id)).size === c.regions.length,
+    { message: "region ids must be unique", path: ["regions"] },
+  );
+
+export type HotspotContent = z.infer<typeof hotspotContentSchema>;
+export type HotspotRegion = z.infer<typeof hotspotRegionSchema>;
+
+// ---------------------------------------------------------------------------
+// LABELING — numbered pins on the question's image, each matched to the
+// correct label. Pins carry percent coordinates; the label bank is shown
+// shuffled. Answering assigns a labelId to each pinId. Partial credit by
+// default. The player view keeps pin positions (needed to render) but the
+// correct pin→label mapping is stripped.
+// ---------------------------------------------------------------------------
+
+export const labelPinSchema = z.object({
+  pinId: z.string().min(1),
+  labelId: z.string().min(1),
+  /** The correct label's text (also the label-bank entry for this pin). */
+  label: z.string().trim().min(1).max(120),
+  x: z.number().min(0).max(100),
+  y: z.number().min(0).max(100),
+});
+
+export const labelingContentSchema = z
+  .object({
+    kind: z.literal("LABELING"),
+    pins: z.array(labelPinSchema).min(2).max(15),
+    partialCredit: z.boolean().default(true),
+  })
+  .refine(
+    (c) => new Set(c.pins.map((p) => p.pinId)).size === c.pins.length,
+    { message: "pin ids must be unique", path: ["pins"] },
+  )
+  .refine(
+    (c) => new Set(c.pins.map((p) => p.labelId)).size === c.pins.length,
+    { message: "label ids must be unique", path: ["pins"] },
+  );
+
+export type LabelingContent = z.infer<typeof labelingContentSchema>;
+export type LabelPin = z.infer<typeof labelPinSchema>;
+
+// ---------------------------------------------------------------------------
 // Union + versionable snapshot
 // ---------------------------------------------------------------------------
 
@@ -187,6 +262,8 @@ export const questionContentSchema = z.discriminatedUnion("kind", [
   shortTextContentSchema,
   orderingContentSchema,
   matchingContentSchema,
+  hotspotContentSchema,
+  labelingContentSchema,
 ]);
 
 export type QuestionContent = z.infer<typeof questionContentSchema>;
@@ -199,6 +276,8 @@ export const QUESTION_TYPES = [
   "SHORT_TEXT",
   "ORDERING",
   "MATCHING",
+  "HOTSPOT",
+  "LABELING",
 ] as const;
 
 export type QuestionTypeKey = (typeof QUESTION_TYPES)[number];
@@ -211,6 +290,8 @@ export const QUESTION_TYPE_LABELS: Record<QuestionTypeKey, string> = {
   SHORT_TEXT: "Short text",
   ORDERING: "Ordering",
   MATCHING: "Matching",
+  HOTSPOT: "Hotspot (click the image)",
+  LABELING: "Labeling (match pins)",
 };
 
 /** Optional image attached to a question (asset stored in object storage). */

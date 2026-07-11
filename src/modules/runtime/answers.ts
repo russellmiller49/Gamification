@@ -37,6 +37,17 @@ export const matchingAnswerSchema = z.object({
   matches: z.record(z.string().min(1), z.string().min(1)),
 });
 
+export const hotspotAnswerSchema = z.object({
+  // Where the learner clicked, in image percent (0-100).
+  x: z.number().min(0).max(100),
+  y: z.number().min(0).max(100),
+});
+
+export const labelingAnswerSchema = z.object({
+  // pinId → labelId
+  assignments: z.record(z.string().min(1), z.string().min(1)),
+});
+
 export const ANSWER_SCHEMAS: Record<QuestionTypeKey, z.ZodTypeAny> = {
   MCQ_SINGLE: mcqSingleAnswerSchema,
   MCQ_MULTI: mcqMultiAnswerSchema,
@@ -45,6 +56,8 @@ export const ANSWER_SCHEMAS: Record<QuestionTypeKey, z.ZodTypeAny> = {
   SHORT_TEXT: shortTextAnswerSchema,
   ORDERING: orderingAnswerSchema,
   MATCHING: matchingAnswerSchema,
+  HOTSPOT: hotspotAnswerSchema,
+  LABELING: labelingAnswerSchema,
 };
 
 export type McqSingleAnswer = z.infer<typeof mcqSingleAnswerSchema>;
@@ -54,6 +67,8 @@ export type NumericAnswer = z.infer<typeof numericAnswerSchema>;
 export type ShortTextAnswer = z.infer<typeof shortTextAnswerSchema>;
 export type OrderingAnswer = z.infer<typeof orderingAnswerSchema>;
 export type MatchingAnswer = z.infer<typeof matchingAnswerSchema>;
+export type HotspotAnswer = z.infer<typeof hotspotAnswerSchema>;
+export type LabelingAnswer = z.infer<typeof labelingAnswerSchema>;
 
 export type LearnerAnswer =
   | McqSingleAnswer
@@ -62,4 +77,6 @@ export type LearnerAnswer =
   | NumericAnswer
   | ShortTextAnswer
   | OrderingAnswer
-  | MatchingAnswer;
+  | MatchingAnswer
+  | HotspotAnswer
+  | LabelingAnswer;

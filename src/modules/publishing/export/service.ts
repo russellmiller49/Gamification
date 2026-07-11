@@ -54,6 +54,8 @@ LIMITATIONS (compared to the hosted game)
   - Encounters are simplified: every question is shown in authored order
     (no random subsets), with unlimited retries and a "Show answer" option.
   - Rich text is shown as plain text; math formulas are not rendered.
+  - Hotspot and labeling questions (which need interactive images) and
+    attached audio/video play only in the hosted game.
   - XP levels, quest maps, and access protection do not apply offline.
   - Battle mode (enemies, HP, powers) is a hosted-game experience — the
     offline copy plays as a plain practice sheet.

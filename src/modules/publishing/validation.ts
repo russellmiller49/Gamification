@@ -194,6 +194,16 @@ export function validateGameForPublish(
               .map((issue) => issue.message)
               .join("; ")}`,
           );
+        } else if (
+          (content.data.kind === "HOTSPOT" ||
+            content.data.kind === "LABELING") &&
+          (question.image === null || question.image === undefined)
+        ) {
+          push(
+            `${activityPath}.question.image`,
+            "MEDIA_QUESTION_NEEDS_IMAGE",
+            `"${question.stem.slice(0, 40)}": ${content.data.kind.toLowerCase()} questions need an attached image.`,
+          );
         }
         if (question.image !== null && question.image !== undefined) {
           const image = questionImageSchema.safeParse(question.image);

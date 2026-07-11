@@ -37,6 +37,8 @@ import {
   type EditorDraft,
 } from "@/modules/questions/drafts";
 import {
+  HotspotEditor,
+  LabelingEditor,
   MatchingEditor,
   McqMultiEditor,
   McqSingleEditor,
@@ -91,9 +93,12 @@ interface QuestionEditorDialogProps {
 function TypeEditorBody({
   draft,
   onChange,
+  imageUrl,
 }: {
   draft: EditorDraft;
   onChange: (draft: EditorDraft) => void;
+  /** Preview URL of the attached question image (hotspot/labeling need it). */
+  imageUrl: string | null;
 }) {
   switch (draft.kind) {
     case "MCQ_SINGLE":
@@ -110,6 +115,14 @@ function TypeEditorBody({
       return <OrderingEditor draft={draft} onChange={onChange} />;
     case "MATCHING":
       return <MatchingEditor draft={draft} onChange={onChange} />;
+    case "HOTSPOT":
+      return (
+        <HotspotEditor draft={draft} onChange={onChange} imageUrl={imageUrl} />
+      );
+    case "LABELING":
+      return (
+        <LabelingEditor draft={draft} onChange={onChange} imageUrl={imageUrl} />
+      );
   }
 }
 
@@ -135,6 +148,7 @@ export function QuestionEditorDialog({
   const [image, setImage] = useState<QuestionImage | null>(
     question?.image ?? null,
   );
+  const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null);
   const [audioAsset, setAudioAsset] = useState<MediaSelection | null>(
     question?.audio ? { assetId: question.audio.assetId, fileName: "audio" } : null,
   );
@@ -240,9 +254,17 @@ export function QuestionEditorDialog({
             />
           </div>
 
-          <TypeEditorBody draft={draft} onChange={setDraft} />
+          <TypeEditorBody
+            draft={draft}
+            onChange={setDraft}
+            imageUrl={imagePreviewUrl}
+          />
 
-          <ImagePicker value={image} onChange={setImage} />
+          <ImagePicker
+            value={image}
+            onChange={setImage}
+            onPreviewUrl={setImagePreviewUrl}
+          />
 
           <MediaPicker
             kind="AUDIO"

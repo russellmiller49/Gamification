@@ -58,6 +58,35 @@ export interface MatchingDraft {
   partialCredit: boolean;
 }
 
+export interface HotspotRegionDraft {
+  id?: string;
+  label: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  correct: boolean;
+}
+
+export interface HotspotDraft {
+  kind: "HOTSPOT";
+  regions: HotspotRegionDraft[];
+}
+
+export interface LabelPinDraft {
+  pinId?: string;
+  labelId?: string;
+  label: string;
+  x: number;
+  y: number;
+}
+
+export interface LabelingDraft {
+  kind: "LABELING";
+  pins: LabelPinDraft[];
+  partialCredit: boolean;
+}
+
 export type EditorDraft =
   | McqSingleDraft
   | McqMultiDraft
@@ -65,7 +94,9 @@ export type EditorDraft =
   | NumericDraft
   | ShortTextDraft
   | OrderingDraft
-  | MatchingDraft;
+  | MatchingDraft
+  | HotspotDraft
+  | LabelingDraft;
 
 /** Parse a decimal that may use a comma separator; empty → NaN. */
 export function parseDecimal(input: string): number {
@@ -114,6 +145,22 @@ export function emptyDraft(kind: QuestionTypeKey): EditorDraft {
           { left: "", right: "" },
           { left: "", right: "" },
           { left: "", right: "" },
+        ],
+        partialCredit: true,
+      };
+    case "HOTSPOT":
+      return {
+        kind,
+        regions: [
+          { label: "Region 1", x: 35, y: 35, width: 30, height: 30, correct: true },
+        ],
+      };
+    case "LABELING":
+      return {
+        kind,
+        pins: [
+          { label: "Label 1", x: 30, y: 40 },
+          { label: "Label 2", x: 65, y: 55 },
         ],
         partialCredit: true,
       };
@@ -181,6 +228,31 @@ export function draftFromContent(content: QuestionContent): EditorDraft {
         })),
         partialCredit: content.partialCredit,
       };
+    case "HOTSPOT":
+      return {
+        kind: "HOTSPOT",
+        regions: content.regions.map((region) => ({
+          id: region.id,
+          label: region.label,
+          x: region.x,
+          y: region.y,
+          width: region.width,
+          height: region.height,
+          correct: region.correct,
+        })),
+      };
+    case "LABELING":
+      return {
+        kind: "LABELING",
+        pins: content.pins.map((pin) => ({
+          pinId: pin.pinId,
+          labelId: pin.labelId,
+          label: pin.label,
+          x: pin.x,
+          y: pin.y,
+        })),
+        partialCredit: content.partialCredit,
+      };
   }
 }
 
@@ -229,6 +301,14 @@ export function draftToAuthorPayload(draft: EditorDraft): unknown {
       return {
         kind: draft.kind,
         pairs: draft.pairs,
+        partialCredit: draft.partialCredit,
+      };
+    case "HOTSPOT":
+      return { kind: draft.kind, regions: draft.regions };
+    case "LABELING":
+      return {
+        kind: draft.kind,
+        pins: draft.pins,
         partialCredit: draft.partialCredit,
       };
   }

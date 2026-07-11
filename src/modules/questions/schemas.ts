@@ -104,6 +104,44 @@ export const matchingAuthorSchema = z.object({
   partialCredit: z.boolean().default(true),
 });
 
+// HOTSPOT: regions authored as percent rectangles on the question image;
+// at least one marked correct.
+export const hotspotAuthorSchema = z.object({
+  kind: z.literal("HOTSPOT"),
+  regions: z
+    .array(
+      z.object({
+        id: z.string().optional(),
+        label: z.string().trim().min(1, "Label is required").max(120),
+        x: z.number().min(0).max(100),
+        y: z.number().min(0).max(100),
+        width: z.number().min(0.5).max(100),
+        height: z.number().min(0.5).max(100),
+        correct: z.boolean().default(false),
+      }),
+    )
+    .min(1, "Add at least one region")
+    .max(20, "At most twenty regions"),
+});
+
+// LABELING: pins placed on the question image, each with the correct label.
+export const labelingAuthorSchema = z.object({
+  kind: z.literal("LABELING"),
+  pins: z
+    .array(
+      z.object({
+        pinId: z.string().optional(),
+        labelId: z.string().optional(),
+        label: z.string().trim().min(1, "Label is required").max(120),
+        x: z.number().min(0).max(100),
+        y: z.number().min(0).max(100),
+      }),
+    )
+    .min(2, "Add at least two pins")
+    .max(15, "At most fifteen pins"),
+  partialCredit: z.boolean().default(true),
+});
+
 export const authorContentSchema = z.discriminatedUnion("kind", [
   mcqSingleAuthorSchema,
   mcqMultiAuthorSchema,
@@ -112,6 +150,8 @@ export const authorContentSchema = z.discriminatedUnion("kind", [
   shortTextAuthorSchema,
   orderingAuthorSchema,
   matchingAuthorSchema,
+  hotspotAuthorSchema,
+  labelingAuthorSchema,
 ]);
 
 export type AuthorContent = z.infer<typeof authorContentSchema>;

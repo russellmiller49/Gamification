@@ -133,6 +133,20 @@ describe("toPlayerView — answer stripping", () => {
         ],
         partialCredit: true,
       },
+      {
+        kind: "HOTSPOT",
+        regions: [
+          { id: "reg1", label: "SECRET_REGION", x: 40, y: 40, width: 20, height: 20, correct: true },
+        ],
+      },
+      {
+        kind: "LABELING",
+        pins: [
+          { pinId: "p1", labelId: "lab1", label: "Heart", x: 10, y: 10 },
+          { pinId: "p2", labelId: "lab2", label: "Lung", x: 20, y: 20 },
+        ],
+        partialCredit: true,
+      },
     ];
 
     for (const content of contents) {
@@ -147,7 +161,51 @@ describe("toPlayerView — answer stripping", () => {
       expect(serialized).not.toContain("Secret explanation");
       expect(serialized).not.toContain("secret answer");
       expect(serialized).not.toContain("explanation");
+      // HOTSPOT: region geometry (the answer) and the correct flag never ship.
+      expect(serialized).not.toContain("SECRET_REGION");
+      expect(serialized).not.toContain("width");
+      // (The LABELING pin→label binding leak is covered precisely below —
+      // the label bank legitimately carries labelId+text; what must never
+      // ship is a labelId ON a pin.)
     }
+  });
+
+  it("HOTSPOT ships only a region count; LABELING keeps pins but not their labels", () => {
+    const hotspot = toPlayerView(
+      definitionWith({
+        kind: "HOTSPOT",
+        regions: [
+          { id: "r1", label: "A", x: 0, y: 0, width: 10, height: 10, correct: true },
+          { id: "r2", label: "B", x: 20, y: 20, width: 10, height: 10, correct: false },
+        ],
+      }),
+      "seed",
+    );
+    const hsContent =
+      hotspot.chapters[0]!.quests[0]!.activities[0]!.question.content;
+    expect(hsContent).toEqual({ kind: "HOTSPOT", regionCount: 2 });
+
+    const labeling = toPlayerView(
+      definitionWith({
+        kind: "LABELING",
+        pins: [
+          { pinId: "p1", labelId: "l1", label: "Heart", x: 10, y: 10 },
+          { pinId: "p2", labelId: "l2", label: "Lung", x: 20, y: 20 },
+        ],
+        partialCredit: true,
+      }),
+      "seed",
+    );
+    const lbContent =
+      labeling.chapters[0]!.quests[0]!.activities[0]!.question.content;
+    if (lbContent.kind !== "LABELING") {
+      throw new Error("expected LABELING");
+    }
+    // Pins carry positions but no label text.
+    expect(lbContent.pins).toHaveLength(2);
+    expect(JSON.stringify(lbContent.pins)).not.toContain("Heart");
+    // The label bank has both texts (shuffled), but not bound to pins.
+    expect(lbContent.labels.map((l) => l.text).sort()).toEqual(["Heart", "Lung"]);
   });
 });
 

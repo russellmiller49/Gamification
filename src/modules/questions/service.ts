@@ -86,6 +86,31 @@ export function buildContentFromAuthor(payload: AuthorContent): QuestionContent 
         })),
         partialCredit: payload.partialCredit,
       });
+    case "HOTSPOT":
+      return questionContentSchema.parse({
+        kind: "HOTSPOT",
+        regions: payload.regions.map((region) => ({
+          id: region.id && region.id.length > 0 ? region.id : createId(),
+          label: region.label,
+          x: region.x,
+          y: region.y,
+          width: region.width,
+          height: region.height,
+          correct: region.correct,
+        })),
+      });
+    case "LABELING":
+      return questionContentSchema.parse({
+        kind: "LABELING",
+        pins: payload.pins.map((pin) => ({
+          pinId: pin.pinId && pin.pinId.length > 0 ? pin.pinId : createId(),
+          labelId: pin.labelId && pin.labelId.length > 0 ? pin.labelId : createId(),
+          label: pin.label,
+          x: pin.x,
+          y: pin.y,
+        })),
+        partialCredit: payload.partialCredit,
+      });
   }
 }
 

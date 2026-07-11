@@ -90,6 +90,14 @@ export function QuestionCard({
     content.kind === "ORDERING" ? content.items.map((item) => item.id) : [],
   );
   const [matches, setMatches] = useState<Record<string, string>>({});
+  // HOTSPOT: the learner's click in image percent (null until they click).
+  const [hotspotClick, setHotspotClick] = useState<{ x: number; y: number } | null>(
+    null,
+  );
+  // LABELING: pinId → labelId assignments.
+  const [labelAssignments, setLabelAssignments] = useState<
+    Record<string, string>
+  >({});
 
   function buildAnswer(): LearnerAnswer | null {
     switch (content.kind) {
@@ -113,6 +121,12 @@ export function QuestionCard({
       case "MATCHING":
         return content.lefts.every((left) => matches[left.id])
           ? { matches }
+          : null;
+      case "HOTSPOT":
+        return hotspotClick ? { x: hotspotClick.x, y: hotspotClick.y } : null;
+      case "LABELING":
+        return content.pins.every((pin) => labelAssignments[pin.pinId])
+          ? { assignments: labelAssignments }
           : null;
     }
   }
@@ -452,6 +466,164 @@ export function QuestionCard({
           </div>
         );
       }
+      case "HOTSPOT": {
+        const reveal =
+          feedback?.reveal?.kind === "HOTSPOT" ? feedback.reveal : null;
+        return (
+          <div className="space-y-2">
+            <p className="text-sm text-muted-foreground">
+              Click the correct spot on the image.
+            </p>
+            <div className="relative inline-block max-w-full overflow-hidden rounded-lg border">
+              {question.imageUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element -- signed storage URL
+                <img
+                  src={question.imageUrl}
+                  alt={question.imageAlt ?? "Click the correct area"}
+                  className={`block max-h-96 w-full object-contain ${answered ? "" : "cursor-crosshair"}`}
+                  onClick={(event) => {
+                    if (answered) {
+                      return;
+                    }
+                    const rect = event.currentTarget.getBoundingClientRect();
+                    setHotspotClick({
+                      x: ((event.clientX - rect.left) / rect.width) * 100,
+                      y: ((event.clientY - rect.top) / rect.height) * 100,
+                    });
+                  }}
+                />
+              ) : (
+                <p className="p-4 text-sm text-muted-foreground">
+                  This question is missing its image.
+                </p>
+              )}
+              {hotspotClick ? (
+                <span
+                  aria-hidden
+                  className="pointer-events-none absolute size-5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-blue-600 shadow"
+                  style={{ left: `${hotspotClick.x}%`, top: `${hotspotClick.y}%` }}
+                />
+              ) : null}
+              {/* After answering, outline the correct region(s). */}
+              {reveal?.correctRegions.map((region, index) => (
+                <span
+                  key={index}
+                  aria-hidden
+                  className="pointer-events-none absolute rounded border-2 border-green-500 bg-green-500/20"
+                  style={{
+                    left: `${region.x}%`,
+                    top: `${region.y}%`,
+                    width: `${region.width}%`,
+                    height: `${region.height}%`,
+                  }}
+                />
+              ))}
+            </div>
+          </div>
+        );
+      }
+      case "LABELING": {
+        const reveal =
+          feedback?.reveal?.kind === "LABELING" ? feedback.reveal : null;
+        const labelText = new Map(
+          content.labels.map((label) => [label.labelId, label.text]),
+        );
+        const correctLabelForPin = (pinId: string) =>
+          reveal?.correctPins.find((p) => p.pinId === pinId)?.label ?? null;
+        const chosenElsewhere = (pinId: string) =>
+          new Set(
+            Object.entries(labelAssignments)
+              .filter(([key]) => key !== pinId)
+              .map(([, value]) => value),
+          );
+        return (
+          <div className="space-y-3">
+            <p className="text-sm text-muted-foreground">
+              Match each numbered pin to its label.
+            </p>
+            {question.imageUrl ? (
+              <div className="relative inline-block max-w-full overflow-hidden rounded-lg border">
+                {/* eslint-disable-next-line @next/next/no-img-element -- signed storage URL */}
+                <img
+                  src={question.imageUrl}
+                  alt={question.imageAlt ?? "Labeled diagram"}
+                  className="block max-h-96 w-full object-contain"
+                />
+                {content.pins.map((pin, index) => (
+                  <span
+                    key={pin.pinId}
+                    aria-hidden
+                    className="pointer-events-none absolute flex size-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-white bg-blue-600 text-xs font-bold text-white shadow"
+                    style={{ left: `${pin.x}%`, top: `${pin.y}%` }}
+                  >
+                    {index + 1}
+                  </span>
+                ))}
+              </div>
+            ) : null}
+            <div className="space-y-2">
+              {content.pins.map((pin, index) => {
+                const chosen = labelAssignments[pin.pinId] ?? "";
+                const correctLabel = correctLabelForPin(pin.pinId);
+                const isRowCorrect = reveal
+                  ? labelText.get(chosen) === correctLabel
+                  : null;
+                const taken = chosenElsewhere(pin.pinId);
+                return (
+                  <div
+                    key={pin.pinId}
+                    className={`flex items-center gap-3 rounded-lg border px-3 py-2 ${
+                      isRowCorrect === true
+                        ? CHOICE_CORRECT
+                        : isRowCorrect === false
+                          ? CHOICE_WRONG
+                          : ""
+                    }`}
+                  >
+                    <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-blue-600 text-xs font-bold text-white">
+                      {index + 1}
+                    </span>
+                    {answered ? (
+                      <span className="text-sm">
+                        {chosen ? labelText.get(chosen) : "—"}
+                        {isRowCorrect === false && correctLabel ? (
+                          <span className="ml-2 opacity-80">
+                            (correct: {correctLabel})
+                          </span>
+                        ) : null}
+                      </span>
+                    ) : (
+                      <select
+                        aria-label={`Label for pin ${index + 1}`}
+                        value={chosen}
+                        disabled={submitting}
+                        onChange={(event) =>
+                          setLabelAssignments((previous) => ({
+                            ...previous,
+                            [pin.pinId]: event.target.value,
+                          }))
+                        }
+                        className="h-9 flex-1 rounded-md border bg-background px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <option value="">Choose…</option>
+                        {content.labels.map((label) => (
+                          <option
+                            key={label.labelId}
+                            value={label.labelId}
+                            disabled={taken.has(label.labelId)}
+                          >
+                            {label.text}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        );
+      }
     }
   }
 
@@ -499,6 +671,10 @@ export function QuestionCard({
       correctSummary = `Correct order: ${reveal.correctOrder
         .map((item) => item.text)
         .join(" → ")}`;
+    } else if (reveal && reveal.kind === "HOTSPOT" && !feedback.isCorrect) {
+      correctSummary = `Correct area: ${reveal.correctRegions
+        .map((region) => region.label)
+        .join(", ")}`;
     }
 
     return (

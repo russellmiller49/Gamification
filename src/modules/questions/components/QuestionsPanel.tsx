@@ -73,6 +73,10 @@ function answerSummary(question: EditorQuestion): string {
       return `${content.items.length} items to order`;
     case "MATCHING":
       return `${content.pairs.length} pairs to match`;
+    case "HOTSPOT":
+      return `${content.regions.filter((r) => r.correct).length} of ${content.regions.length} regions correct`;
+    case "LABELING":
+      return `${content.pins.length} pins to label`;
   }
 }
 

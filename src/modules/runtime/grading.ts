@@ -1,5 +1,7 @@
 import { normalizeText } from "@/lib/text";
 import type {
+  HotspotContent,
+  LabelingContent,
   MatchingContent,
   McqMultiContent,
   McqSingleContent,
@@ -10,6 +12,8 @@ import type {
   TrueFalseContent,
 } from "@/modules/questions/content-schemas";
 import {
+  hotspotAnswerSchema,
+  labelingAnswerSchema,
   matchingAnswerSchema,
   mcqMultiAnswerSchema,
   mcqSingleAnswerSchema,
@@ -43,6 +47,21 @@ export type AnswerReveal =
   | {
       kind: "MATCHING";
       correctMatches: { leftId: string; rightId: string }[];
+    }
+  | {
+      kind: "HOTSPOT";
+      /** Correct regions, revealed as outlines after answering. */
+      correctRegions: {
+        label: string;
+        x: number;
+        y: number;
+        width: number;
+        height: number;
+      }[];
+    }
+  | {
+      kind: "LABELING";
+      correctPins: { pinId: string; label: string }[];
     };
 
 export type GradeOutcome =
@@ -82,6 +101,27 @@ export function revealFor(content: QuestionContent): AnswerReveal {
         correctMatches: content.pairs.map((pair) => ({
           leftId: pair.leftId,
           rightId: pair.rightId,
+        })),
+      };
+    case "HOTSPOT":
+      return {
+        kind: "HOTSPOT",
+        correctRegions: content.regions
+          .filter((r) => r.correct)
+          .map((r) => ({
+            label: r.label,
+            x: r.x,
+            y: r.y,
+            width: r.width,
+            height: r.height,
+          })),
+      };
+    case "LABELING":
+      return {
+        kind: "LABELING",
+        correctPins: content.pins.map((pin) => ({
+          pinId: pin.pinId,
+          label: pin.label,
         })),
       };
   }
@@ -236,6 +276,57 @@ function gradeMatching(
   return outcome(correctCount / content.pairs.length, points, reveal);
 }
 
+function gradeHotspot(
+  content: HotspotContent,
+  answer: { x: number; y: number },
+  points: number,
+): GradeOutcome {
+  // Correct if the click falls inside ANY region marked correct.
+  const hit = content.regions.some(
+    (r) =>
+      r.correct &&
+      answer.x >= r.x &&
+      answer.x <= r.x + r.width &&
+      answer.y >= r.y &&
+      answer.y <= r.y + r.height,
+  );
+  return outcome(hit ? 1 : 0, points, revealFor(content));
+}
+
+function gradeLabeling(
+  content: LabelingContent,
+  answer: { assignments: Record<string, string> },
+  points: number,
+): GradeOutcome {
+  const pinIds = content.pins.map((pin) => pin.pinId);
+  const labelIds = new Set(content.pins.map((pin) => pin.labelId));
+  const entries = Object.entries(answer.assignments);
+
+  if (entries.length !== pinIds.length) {
+    return invalid("Every pin must be labeled");
+  }
+  const usedLabels = new Set<string>();
+  for (const [pinId, labelId] of entries) {
+    if (!pinIds.includes(pinId) || !labelIds.has(labelId)) {
+      return invalid("Unknown pin or label");
+    }
+    if (usedLabels.has(labelId)) {
+      return invalid("Each label can be used only once");
+    }
+    usedLabels.add(labelId);
+  }
+
+  const correctCount = content.pins.filter(
+    (pin) => answer.assignments[pin.pinId] === pin.labelId,
+  ).length;
+
+  const reveal = revealFor(content);
+  if (!content.partialCredit) {
+    return outcome(correctCount === content.pins.length ? 1 : 0, points, reveal);
+  }
+  return outcome(correctCount / content.pins.length, points, reveal);
+}
+
 /**
  * Validates the raw answer JSON against the type's schema, then grades it
  * against the (trusted, snapshot-sourced) content.
@@ -288,6 +379,18 @@ export function gradeAnswer(
       const parsed = matchingAnswerSchema.safeParse(rawAnswer);
       return parsed.success
         ? gradeMatching(content, parsed.data, points)
+        : invalid(MALFORMED);
+    }
+    case "HOTSPOT": {
+      const parsed = hotspotAnswerSchema.safeParse(rawAnswer);
+      return parsed.success
+        ? gradeHotspot(content, parsed.data, points)
+        : invalid(MALFORMED);
+    }
+    case "LABELING": {
+      const parsed = labelingAnswerSchema.safeParse(rawAnswer);
+      return parsed.success
+        ? gradeLabeling(content, parsed.data, points)
         : invalid(MALFORMED);
     }
   }

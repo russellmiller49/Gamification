@@ -298,3 +298,85 @@ describe("gradeAnswer / MATCHING", () => {
     ).toBe(false);
   });
 });
+
+describe("gradeAnswer / HOTSPOT", () => {
+  const content = {
+    kind: "HOTSPOT" as const,
+    regions: [
+      { id: "r1", label: "Nucleus", x: 40, y: 40, width: 20, height: 20, correct: true },
+      { id: "r2", label: "Membrane", x: 0, y: 0, width: 10, height: 10, correct: false },
+    ],
+  };
+
+  it("is correct when the click lands inside a correct region", () => {
+    expect(gradeAnswer(content, { x: 50, y: 50 }, 10)).toMatchObject({
+      isCorrect: true,
+      pointsAwarded: 10,
+    });
+  });
+
+  it("is wrong for a click inside a non-correct region or empty space", () => {
+    expect(gradeAnswer(content, { x: 5, y: 5 }, 10)).toMatchObject({
+      isCorrect: false,
+      pointsAwarded: 0,
+    });
+    expect(gradeAnswer(content, { x: 90, y: 90 }, 10)).toMatchObject({
+      isCorrect: false,
+    });
+  });
+
+  it("boundary clicks on a correct region count", () => {
+    expect(gradeAnswer(content, { x: 40, y: 40 }, 10)).toMatchObject({
+      isCorrect: true,
+    });
+    expect(gradeAnswer(content, { x: 60, y: 60 }, 10)).toMatchObject({
+      isCorrect: true,
+    });
+  });
+
+  it("rejects malformed answers", () => {
+    expect(gradeAnswer(content, { x: 200, y: 50 }, 10).valid).toBe(false);
+    expect(gradeAnswer(content, { selectedOptionId: "a" }, 10).valid).toBe(false);
+  });
+});
+
+describe("gradeAnswer / LABELING", () => {
+  const content = {
+    kind: "LABELING" as const,
+    pins: [
+      { pinId: "p1", labelId: "l1", label: "Heart", x: 10, y: 10 },
+      { pinId: "p2", labelId: "l2", label: "Lung", x: 20, y: 20 },
+      { pinId: "p3", labelId: "l3", label: "Liver", x: 30, y: 30 },
+    ],
+    partialCredit: true,
+  };
+
+  it("is fully correct when every pin gets its label", () => {
+    expect(
+      gradeAnswer(content, { assignments: { p1: "l1", p2: "l2", p3: "l3" } }, 30),
+    ).toMatchObject({ isCorrect: true, pointsAwarded: 30 });
+  });
+
+  it("awards partial credit for a fraction correct", () => {
+    expect(
+      gradeAnswer(content, { assignments: { p1: "l1", p2: "l3", p3: "l2" } }, 30),
+    ).toMatchObject({ isCorrect: false, correctness: 1 / 3, pointsAwarded: 10 });
+  });
+
+  it("all-or-nothing when partial credit is off", () => {
+    const strict = { ...content, partialCredit: false };
+    expect(
+      gradeAnswer(strict, { assignments: { p1: "l1", p2: "l3", p3: "l2" } }, 30),
+    ).toMatchObject({ isCorrect: false, pointsAwarded: 0 });
+  });
+
+  it("rejects incomplete assignments and reused labels", () => {
+    expect(
+      gradeAnswer(content, { assignments: { p1: "l1" } }, 30).valid,
+    ).toBe(false);
+    expect(
+      gradeAnswer(content, { assignments: { p1: "l1", p2: "l1", p3: "l3" } }, 30)
+        .valid,
+    ).toBe(false);
+  });
+});
