@@ -45,6 +45,7 @@ describe("republish and versioning", () => {
       points: 10,
       tags: [],
       image: null,
+      audio: null,
       typePayload: {
         kind: "MCQ_SINGLE",
         options: [{ text: "5" }, { text: "6" }, { text: "7" }],

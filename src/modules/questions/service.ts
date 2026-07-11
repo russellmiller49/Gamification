@@ -101,6 +101,7 @@ export function buildQuestionSnapshot(question: {
   difficulty: number;
   points: number;
   image?: unknown;
+  audio?: unknown;
   content: unknown;
 }): QuestionSnapshot {
   return questionSnapshotSchema.parse({
@@ -111,6 +112,7 @@ export function buildQuestionSnapshot(question: {
     difficulty: question.difficulty,
     points: question.points,
     image: question.image ?? null,
+    audio: question.audio ?? null,
     content: question.content,
   });
 }
@@ -252,6 +254,7 @@ export async function createQuestion(
     difficulty: input.difficulty,
     points: input.points,
     image: input.image,
+    audio: input.audio,
     content,
   });
 
@@ -272,6 +275,7 @@ export async function createQuestion(
         tags: input.tags,
         content: snapshot.content as unknown as Prisma.InputJsonValue,
         image: snapshot.image as unknown as Prisma.InputJsonValue,
+        audio: snapshot.audio as unknown as Prisma.InputJsonValue,
         status: "READY",
         contentHash: questionContentHash(snapshot),
       },
@@ -307,6 +311,7 @@ export async function updateQuestion(
     difficulty: input.difficulty,
     points: input.points,
     image: input.image,
+    audio: input.audio,
     content,
   });
 
@@ -322,6 +327,7 @@ export async function updateQuestion(
       tags: input.tags,
       content: snapshot.content as unknown as Prisma.InputJsonValue,
       image: snapshot.image as unknown as Prisma.InputJsonValue,
+      audio: snapshot.audio as unknown as Prisma.InputJsonValue,
       contentHash: questionContentHash(snapshot),
     },
   });
@@ -426,6 +432,7 @@ export async function duplicateQuestion(
       tags: original.tags,
       content: original.content as Prisma.InputJsonValue,
       image: (original.image ?? undefined) as Prisma.InputJsonValue | undefined,
+      audio: (original.audio ?? undefined) as Prisma.InputJsonValue | undefined,
       status: "READY",
       contentHash: original.contentHash,
     },

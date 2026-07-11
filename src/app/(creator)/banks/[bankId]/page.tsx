@@ -22,6 +22,7 @@ import {
   QUESTION_TYPE_LABELS,
   questionContentSchema,
   questionImageSchema,
+  questionAudioSchema,
   type QuestionTypeKey,
 } from "@/modules/questions/content-schemas";
 import { getOwnedBank } from "@/modules/questions/service";
@@ -135,6 +136,7 @@ export default async function BankPage({ params, searchParams }: BankPageProps) 
                   return null;
                 }
                 const image = questionImageSchema.safeParse(question.image);
+                const audio = questionAudioSchema.safeParse(question.audio);
                 const editorQuestion: EditorQuestion = {
                   id: question.id,
                   type: question.type as QuestionTypeKey,
@@ -145,6 +147,7 @@ export default async function BankPage({ params, searchParams }: BankPageProps) 
                   points: question.points,
                   tags: question.tags,
                   image: image.success ? image.data : null,
+                  audio: audio.success ? audio.data : null,
                   content: content.data,
                 };
                 const isArchived = question.deletedAt !== null;

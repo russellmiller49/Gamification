@@ -15,6 +15,7 @@ function snapshot(points: number): QuestionSnapshot {
     difficulty: 2,
     points,
     image: null,
+    audio: null,
     content: {
       kind: "MCQ_SINGLE",
       options: [

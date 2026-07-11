@@ -23,6 +23,7 @@ function mcqQuestion(id: string) {
     difficulty: 1,
     points: 10,
     image: null,
+    audio: null,
     content: {
       kind: "MCQ_SINGLE" as const,
       options: [

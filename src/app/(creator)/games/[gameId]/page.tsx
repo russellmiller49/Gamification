@@ -32,6 +32,7 @@ import type { EditorQuestion } from "@/modules/questions/components/QuestionEdit
 import {
   questionContentSchema,
   questionImageSchema,
+  questionAudioSchema,
   type QuestionTypeKey,
 } from "@/modules/questions/content-schemas";
 
@@ -80,6 +81,7 @@ export default async function GameBuilderPage({
           return [];
         }
         const image = questionImageSchema.safeParse(question.image);
+        const audio = questionAudioSchema.safeParse(question.audio);
         const editorQuestion: EditorQuestion = {
           id: question.id,
           type: question.type as QuestionTypeKey,
@@ -90,6 +92,7 @@ export default async function GameBuilderPage({
           points: question.points,
           tags: question.tags,
           image: image.success ? image.data : null,
+          audio: audio.success ? audio.data : null,
           content: content.data,
         };
         return [{ activityId: activity.id, question: editorQuestion }];

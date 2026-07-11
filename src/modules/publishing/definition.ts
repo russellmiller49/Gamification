@@ -10,6 +10,7 @@ import {
 import { encounterConfigSchema } from "@/modules/games/encounter";
 import {
   QUESTION_TYPES,
+  questionAudioSchema,
   questionContentSchema,
   questionImageSchema,
 } from "@/modules/questions/content-schemas";
@@ -36,6 +37,7 @@ export const compiledQuestionSchema = z
     difficulty: z.number().int().min(1).max(5),
     points: z.number().int().min(1),
     image: questionImageSchema.nullable().default(null),
+    audio: questionAudioSchema.nullable().default(null),
     content: questionContentSchema,
   })
   .refine((q) => q.type === q.content.kind, {

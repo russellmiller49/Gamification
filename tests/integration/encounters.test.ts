@@ -34,6 +34,7 @@ async function addMcq(
     points: 10,
     tags: [],
     image: null,
+    audio: null,
     typePayload: {
       kind: "MCQ_SINGLE",
       options: [{ text: "Right" }, { text: "Wrong" }],

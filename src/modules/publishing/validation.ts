@@ -2,6 +2,7 @@ import { mapConfigSchema } from "@/modules/games/customization";
 import { encounterConfigSchema } from "@/modules/games/encounter";
 import {
   questionContentSchema,
+  questionAudioSchema,
   questionImageSchema,
 } from "@/modules/questions/content-schemas";
 import { THEMES } from "@/modules/games/themes";
@@ -59,6 +60,7 @@ export interface DraftGameForValidation {
           deletedAt: Date | null;
           content: unknown;
           image?: unknown;
+          audio?: unknown;
         } | null;
       }[];
     }[];
@@ -200,6 +202,16 @@ export function validateGameForPublish(
               `${activityPath}.question.image`,
               "INVALID_IMAGE",
               `"${question.stem.slice(0, 40)}": attached image needs alternative text.`,
+            );
+          }
+        }
+        if (question.audio !== null && question.audio !== undefined) {
+          const audio = questionAudioSchema.safeParse(question.audio);
+          if (!audio.success) {
+            push(
+              `${activityPath}.question.audio`,
+              "INVALID_AUDIO",
+              `"${question.stem.slice(0, 40)}": attached audio needs a transcript.`,
             );
           }
         }

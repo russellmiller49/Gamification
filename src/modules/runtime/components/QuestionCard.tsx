@@ -535,6 +535,26 @@ export function QuestionCard({
             className="mt-2 max-h-80 w-full rounded-lg border object-contain"
           />
         ) : null}
+        {question.audioUrl ? (
+          <div className="mt-2 space-y-1">
+            <audio
+              src={question.audioUrl}
+              controls
+              preload="metadata"
+              className="w-full"
+            />
+            {question.audioTranscript ? (
+              <details className="rounded-lg border border-dashed bg-muted/40 p-2 text-sm">
+                <summary className="cursor-pointer text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                  Transcript
+                </summary>
+                <p className="mt-1 whitespace-pre-wrap">
+                  {question.audioTranscript}
+                </p>
+              </details>
+            ) : null}
+          </div>
+        ) : null}
       </div>
 
       {renderBody()}

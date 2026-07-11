@@ -81,6 +81,7 @@ async function battleFixture(
       points: 10,
       tags: [],
       image: null,
+      audio: null,
       typePayload: {
         kind: "MCQ_SINGLE",
         options: [
@@ -104,6 +105,7 @@ async function battleFixture(
     points: 5,
     tags: [],
     image: null,
+    audio: null,
     typePayload: {
       kind: "TRUE_FALSE",
       correctValue: true,

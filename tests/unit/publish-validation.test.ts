@@ -107,6 +107,22 @@ describe("validateGameForPublish", () => {
     expect(validateGameForPublish(draft)).toEqual([]);
   });
 
+  it("flags attached audio without a transcript", () => {
+    const draft = validDraft();
+    (draft.chapters[0]!.quests[0]!.activities[0]!.question as {
+      audio?: unknown;
+    }).audio = { assetId: "audio-1", transcript: "" };
+    expect(codes(draft)).toContain("INVALID_AUDIO");
+  });
+
+  it("accepts attached audio with a transcript", () => {
+    const draft = validDraft();
+    (draft.chapters[0]!.quests[0]!.activities[0]!.question as {
+      audio?: unknown;
+    }).audio = { assetId: "audio-1", transcript: "Spoken words here." };
+    expect(validateGameForPublish(draft)).toEqual([]);
+  });
+
   it("flags a quest with no activities", () => {
     const draft = validDraft();
     draft.chapters[0]!.quests[0]!.activities = [];

@@ -65,6 +65,7 @@ function definitionWith(content: QuestionContent): GameDefinition {
                   difficulty: 1,
                   points: 10,
                   image: null,
+                  audio: null,
                   content,
                 },
               },

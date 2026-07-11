@@ -44,6 +44,10 @@ export interface PlayerQuestion {
   imageAlt: string | null;
   /** Set by the media resolver; used to key resolution. */
   imageAssetId: string | null;
+  /** Attached audio (listening comprehension): resolved like images. */
+  audioUrl: string | null;
+  audioTranscript: string | null;
+  audioAssetId: string | null;
   content: PlayerQuestionContent;
 }
 
@@ -245,6 +249,9 @@ export function toPlayerView(
             imageUrl: null,
             imageAlt: activity.question.image?.altText ?? null,
             imageAssetId: activity.question.image?.assetId ?? null,
+            audioUrl: null,
+            audioTranscript: activity.question.audio?.transcript ?? null,
+            audioAssetId: activity.question.audio?.assetId ?? null,
             content: projectContent(
               activity.question,
               `${shuffleSeed}:${activity.id}`,

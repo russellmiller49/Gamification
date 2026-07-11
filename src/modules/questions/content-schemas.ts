@@ -222,6 +222,21 @@ export const questionImageSchema = z.object({
 export type QuestionImage = z.infer<typeof questionImageSchema>;
 
 /**
+ * Optional audio attached to a question (listening comprehension etc.).
+ * The transcript is the accessibility contract — required before publish.
+ */
+export const questionAudioSchema = z.object({
+  assetId: z.string().min(1),
+  transcript: z
+    .string()
+    .trim()
+    .min(1, "Audio needs a transcript")
+    .max(5000),
+});
+
+export type QuestionAudio = z.infer<typeof questionAudioSchema>;
+
+/**
  * The versionable payload of a question: everything that affects meaning,
  * grading, or scoring. Frozen into QuestionVersion.snapshot at publish time.
  */
@@ -234,6 +249,7 @@ export const questionSnapshotSchema = z
     difficulty: z.number().int().min(1).max(5),
     points: z.number().int().min(1),
     image: questionImageSchema.nullable().default(null),
+    audio: questionAudioSchema.nullable().default(null),
     content: questionContentSchema,
   })
   .refine((snapshot) => snapshot.type === snapshot.content.kind, {

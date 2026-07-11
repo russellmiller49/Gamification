@@ -1,4 +1,4 @@
-import type { MediaAsset } from "@/generated/prisma/client";
+import type { MediaAsset, MediaKind } from "@/generated/prisma/client";
 import { forbidden, notFound, unprocessable } from "@/lib/errors";
 import { createId } from "@/lib/ids";
 import { prisma } from "@/lib/prisma";
@@ -6,47 +6,89 @@ import { writeAuditLog } from "@/modules/games/service";
 import { putObject, signedGetUrl } from "@/modules/media/storage";
 import type { PlayerGameView } from "@/modules/runtime/player-view";
 
-const IMAGE_MIME_EXTENSIONS: Record<string, string> = {
-  "image/png": "png",
-  "image/jpeg": "jpg",
-  "image/webp": "webp",
-  "image/gif": "gif",
-  "image/svg+xml": "svg",
+/** Per-kind upload rules: accepted mime → file extension, and size cap. */
+const MEDIA_RULES: Record<
+  MediaKind,
+  { mimes: Record<string, string>; maxBytes: number; label: string }
+> = {
+  IMAGE: {
+    mimes: {
+      "image/png": "png",
+      "image/jpeg": "jpg",
+      "image/webp": "webp",
+      "image/gif": "gif",
+      "image/svg+xml": "svg",
+    },
+    maxBytes: 10 * 1024 * 1024,
+    label: "Images are limited to 10 MB (PNG, JPEG, WebP, GIF, or SVG)",
+  },
+  VIDEO: {
+    mimes: { "video/mp4": "mp4", "video/webm": "webm" },
+    maxBytes: 100 * 1024 * 1024,
+    label: "Videos are limited to 100 MB (MP4 or WebM)",
+  },
+  AUDIO: {
+    mimes: {
+      "audio/mpeg": "mp3",
+      "audio/mp4": "m4a",
+      "audio/ogg": "ogg",
+      "audio/wav": "wav",
+      "audio/x-wav": "wav",
+    },
+    maxBytes: 30 * 1024 * 1024,
+    label: "Audio is limited to 30 MB (MP3, M4A, OGG, or WAV)",
+  },
+  CAPTIONS: {
+    mimes: { "text/vtt": "vtt" },
+    maxBytes: 1 * 1024 * 1024,
+    label: "Caption files are limited to 1 MB (WebVTT .vtt)",
+  },
 };
 
-const MAX_IMAGE_BYTES = 10 * 1024 * 1024; // 10 MB
+/** Which kind accepts a given mime type (upload routes infer from this). */
+export function mediaKindForMime(mimeType: string): MediaKind | null {
+  for (const [kind, rules] of Object.entries(MEDIA_RULES)) {
+    if (mimeType in rules.mimes) {
+      return kind as MediaKind;
+    }
+  }
+  return null;
+}
 
-export interface UploadImageInput {
+export interface UploadMediaInput {
+  kind: MediaKind;
   fileName: string;
   mimeType: string;
   bytes: Buffer;
+  /** Images: alt text. Video/audio: not used (transcripts live on usage). */
   altText?: string | undefined;
 }
 
-export async function uploadImage(
+export async function uploadMedia(
   creatorId: string,
-  input: UploadImageInput,
+  input: UploadMediaInput,
 ): Promise<MediaAsset> {
-  const extension = IMAGE_MIME_EXTENSIONS[input.mimeType];
+  const rules = MEDIA_RULES[input.kind];
+  const extension = rules.mimes[input.mimeType];
   if (!extension) {
     throw unprocessable(
-      `Unsupported image type "${input.mimeType}". Use PNG, JPEG, WebP, GIF, or SVG.`,
+      `Unsupported ${input.kind.toLowerCase()} type "${input.mimeType}". ${rules.label}.`,
     );
   }
   if (input.bytes.byteLength === 0) {
     throw unprocessable("The uploaded file is empty");
   }
-  if (input.bytes.byteLength > MAX_IMAGE_BYTES) {
-    throw unprocessable("Images are limited to 10 MB");
+  if (input.bytes.byteLength > rules.maxBytes) {
+    throw unprocessable(rules.label);
   }
 
-  const storageKey = `images/${creatorId}/${createId()}.${extension}`;
+  const storageKey = `${input.kind.toLowerCase()}s/${creatorId}/${createId()}.${extension}`;
   await putObject(storageKey, input.bytes, input.mimeType);
 
   const asset = await prisma.mediaAsset.create({
     data: {
       creatorId,
-      kind: "IMAGE",
+      kind: input.kind,
       fileName: input.fileName.slice(0, 200),
       mimeType: input.mimeType,
       sizeBytes: input.bytes.byteLength,
@@ -55,10 +97,26 @@ export async function uploadImage(
     },
   });
   await writeAuditLog(prisma, creatorId, "media.upload", "MediaAsset", asset.id, {
+    kind: asset.kind,
     fileName: asset.fileName,
     sizeBytes: asset.sizeBytes,
   });
   return asset;
+}
+
+export interface UploadImageInput {
+  fileName: string;
+  mimeType: string;
+  bytes: Buffer;
+  altText?: string | undefined;
+}
+
+/** Back-compat wrapper — image uploads predate the general pipeline. */
+export async function uploadImage(
+  creatorId: string,
+  input: UploadImageInput,
+): Promise<MediaAsset> {
+  return uploadMedia(creatorId, { ...input, kind: "IMAGE" });
 }
 
 export async function getOwnedAsset(
@@ -84,9 +142,12 @@ export interface MediaAssetView {
   url: string;
 }
 
-export async function listImages(creatorId: string): Promise<MediaAssetView[]> {
+export async function listMedia(
+  creatorId: string,
+  kind: MediaKind,
+): Promise<MediaAssetView[]> {
   const assets = await prisma.mediaAsset.findMany({
-    where: { creatorId, kind: "IMAGE", deletedAt: null },
+    where: { creatorId, kind, deletedAt: null },
     orderBy: { createdAt: "desc" },
     take: 100,
   });
@@ -100,6 +161,11 @@ export async function listImages(creatorId: string): Promise<MediaAssetView[]> {
       url: await signedGetUrl(asset.storageKey),
     })),
   );
+}
+
+/** Back-compat wrapper for the image library UI. */
+export async function listImages(creatorId: string): Promise<MediaAssetView[]> {
+  return listMedia(creatorId, "IMAGE");
 }
 
 export async function softDeleteAsset(
@@ -135,6 +201,9 @@ export async function resolvePlayerImageUrls(
         if (activity.question.imageAssetId) {
           assetIds.add(activity.question.imageAssetId);
         }
+        if (activity.question.audioAssetId) {
+          assetIds.add(activity.question.audioAssetId);
+        }
       }
     }
   }
@@ -165,6 +234,10 @@ export async function resolvePlayerImageUrls(
         const assetId = activity.question.imageAssetId;
         if (assetId) {
           activity.question.imageUrl = urlByAsset.get(assetId) ?? null;
+        }
+        const audioId = activity.question.audioAssetId;
+        if (audioId) {
+          activity.question.audioUrl = urlByAsset.get(audioId) ?? null;
         }
       }
     }

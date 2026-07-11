@@ -128,6 +128,18 @@ export const questionImageInputSchema = z
   .nullable()
   .default(null);
 
+export const questionAudioInputSchema = z
+  .object({
+    assetId: z.string().min(1),
+    transcript: z
+      .string()
+      .trim()
+      .min(1, "Audio needs a transcript")
+      .max(5000),
+  })
+  .nullable()
+  .default(null);
+
 export const questionCoreSchema = z.object({
   stem: z.string().trim().min(1, "Question text is required").max(2000),
   explanation: z.string().trim().max(2000).default(""),
@@ -136,6 +148,7 @@ export const questionCoreSchema = z.object({
   points: z.number().int().min(1).max(1000).default(10),
   tags: z.array(z.string().trim().min(1).max(40)).max(10).default([]),
   image: questionImageInputSchema,
+  audio: questionAudioInputSchema,
   typePayload: authorContentSchema,
 });
 

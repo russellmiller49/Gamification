@@ -109,6 +109,7 @@ describe("multi-type end-to-end play", () => {
         points: payload.points,
         tags: [],
         image: null,
+        audio: null,
         typePayload: payload.typePayload,
       });
     }

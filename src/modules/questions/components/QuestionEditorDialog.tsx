@@ -23,6 +23,10 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { ImagePicker } from "@/modules/media/components/ImagePicker";
 import {
+  MediaPicker,
+  type MediaSelection,
+} from "@/modules/media/components/MediaPicker";
+import {
   createQuestionAction,
   updateQuestionAction,
 } from "@/modules/questions/actions";
@@ -44,6 +48,7 @@ import {
 import {
   QUESTION_TYPES,
   QUESTION_TYPE_LABELS,
+  type QuestionAudio,
   type QuestionContent,
   type QuestionImage,
   type QuestionTypeKey,
@@ -61,6 +66,7 @@ export interface EditorQuestion {
   points: number;
   tags: string[];
   image: QuestionImage | null;
+  audio: QuestionAudio | null;
   content: QuestionContent;
 }
 
@@ -129,6 +135,12 @@ export function QuestionEditorDialog({
   const [image, setImage] = useState<QuestionImage | null>(
     question?.image ?? null,
   );
+  const [audioAsset, setAudioAsset] = useState<MediaSelection | null>(
+    question?.audio ? { assetId: question.audio.assetId, fileName: "audio" } : null,
+  );
+  const [audioTranscript, setAudioTranscript] = useState(
+    question?.audio?.transcript ?? "",
+  );
   const [errors, setErrors] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
 
@@ -149,6 +161,9 @@ export function QuestionEditorDialog({
       points,
       tags: question?.tags ?? [],
       image,
+      audio: audioAsset
+        ? { assetId: audioAsset.assetId, transcript: audioTranscript }
+        : null,
       typePayload: draftToAuthorPayload(draft),
     };
     const parsed = questionCoreSchema.safeParse(core);
@@ -228,6 +243,27 @@ export function QuestionEditorDialog({
           <TypeEditorBody draft={draft} onChange={setDraft} />
 
           <ImagePicker value={image} onChange={setImage} />
+
+          <MediaPicker
+            kind="AUDIO"
+            label="Audio"
+            value={audioAsset}
+            onChange={setAudioAsset}
+          />
+          {audioAsset ? (
+            <div className="space-y-1">
+              <Label htmlFor="audio-transcript">
+                Audio transcript (required)
+              </Label>
+              <Textarea
+                id="audio-transcript"
+                rows={3}
+                value={audioTranscript}
+                placeholder="Write out what the audio says, for learners who can't hear it"
+                onChange={(event) => setAudioTranscript(event.target.value)}
+              />
+            </div>
+          ) : null}
 
           <div className="space-y-1">
             <Label htmlFor="question-explanation">

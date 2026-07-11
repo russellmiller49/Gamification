@@ -32,11 +32,15 @@ enum QuestionType {
   SHORT_TEXT
   ORDERING
   MATCHING
+  HOTSPOT
+  LABELING
 }
 
-// Grows per phase: VIDEO, AUDIO, DOCUMENT
 enum MediaKind {
   IMAGE
+  VIDEO
+  AUDIO
+  CAPTIONS
 }
 
 enum QuestionStatus {
@@ -48,6 +52,7 @@ enum QuestionStatus {
 // Grows per phase: NARRATIVE, BOSS_ENCOUNTER, CHECKPOINT, ...
 enum ActivityType {
   QUESTION
+  VIDEO
 }
 
 enum SessionStatus {
@@ -266,6 +271,8 @@ model Question {
   content             Json
   // Optional attached image: { assetId, altText }. Mirrored into snapshots.
   image               Json?
+  // Optional attached audio: { assetId, transcript }. Mirrored into snapshots.
+  audio               Json?
   status              QuestionStatus @default(DRAFT)
   latestVersionNumber Int            @default(0)
   // Canonical-JSON sha256 of the versionable payload; publishing cuts a new

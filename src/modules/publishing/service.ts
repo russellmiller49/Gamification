@@ -66,6 +66,7 @@ export async function publishGame(
         difficulty: question.difficulty,
         points: question.points,
         image: question.image,
+        audio: question.audio,
         content: question.content,
       });
       const hash = questionContentHash(snapshot);

@@ -51,6 +51,7 @@ export async function createGameWithQuestions(): Promise<TestGameFixture> {
     points: 10,
     tags: [],
     image: null,
+    audio: null,
     typePayload: {
       kind: "MCQ_SINGLE",
       options: [{ text: "3" }, { text: "4" }, { text: "5" }],
@@ -67,6 +68,7 @@ export async function createGameWithQuestions(): Promise<TestGameFixture> {
     points: 15,
     tags: [],
     image: null,
+    audio: null,
     typePayload: {
       kind: "MCQ_SINGLE",
       options: [{ text: "Venus" }, { text: "Mercury" }, { text: "Mars" }],

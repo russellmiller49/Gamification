@@ -106,6 +106,7 @@ export function compileGameDefinition(input: CompileGameInput): GameDefinition {
                 difficulty: version.snapshot.difficulty,
                 points: version.snapshot.points,
                 image: version.snapshot.image,
+                audio: version.snapshot.audio,
                 content: version.snapshot.content,
               },
             };

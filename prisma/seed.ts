@@ -383,6 +383,7 @@ async function main(): Promise<void> {
         points: question.points,
         tags: ["science"],
         image: null,
+        audio: null,
         typePayload: question.typePayload,
       });
     }
