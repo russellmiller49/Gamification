@@ -100,6 +100,14 @@ export const mechanicsSchema = z.object({
     }),
   /** Offer the distraction-free study interface on the start screen. */
   focusModeEnabled: z.boolean().default(false),
+  /**
+   * Quests play as turn-based monster battles. Purely presentational over
+   * the encounter engine — cosmetic strikes, never punitive, never affects
+   * scoring. Focus mode strips it.
+   */
+  battle: z
+    .object({ enabled: z.boolean().default(false) })
+    .default({ enabled: false }),
 });
 
 export type Mechanics = z.infer<typeof mechanicsSchema>;

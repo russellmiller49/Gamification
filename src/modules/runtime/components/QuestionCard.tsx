@@ -29,6 +29,8 @@ interface QuestionCardProps {
   submitting: boolean;
   nextLabel: string;
   theme: RuntimeTheme;
+  /** Battle 50/50: options struck out and disabled (MCQ_SINGLE only). */
+  eliminatedOptionIds?: string[];
   onSubmit: (answer: LearnerAnswer, meta: { hintUsed: boolean }) => void;
   onNext: () => void;
   onRetry: () => void;
@@ -65,6 +67,7 @@ export function QuestionCard({
   submitting,
   nextLabel,
   theme,
+  eliminatedOptionIds = [],
   onSubmit,
   onNext,
   onRetry,
@@ -86,7 +89,10 @@ export function QuestionCard({
   function buildAnswer(): LearnerAnswer | null {
     switch (content.kind) {
       case "MCQ_SINGLE":
-        return single ? { selectedOptionId: single } : null;
+        // A selection struck by 50/50 no longer counts as an answer.
+        return single && !eliminatedOptionIds.includes(single)
+          ? { selectedOptionId: single }
+          : null;
       case "MCQ_MULTI":
         return multi.length > 0 ? { selectedOptionIds: multi } : null;
       case "TRUE_FALSE":
@@ -127,7 +133,8 @@ export function QuestionCard({
         return (
           <div role="radiogroup" aria-label="Answer options" className="space-y-2">
             {content.options.map((option) => {
-              const isSelected = option.id === single;
+              const eliminated = eliminatedOptionIds.includes(option.id);
+              const isSelected = option.id === single && !eliminated;
               let state: "idle" | "selected" | "correct" | "wrong" = isSelected
                 ? "selected"
                 : "idle";
@@ -146,9 +153,16 @@ export function QuestionCard({
                   type="button"
                   role="radio"
                   aria-checked={isSelected}
-                  disabled={answered || submitting}
+                  disabled={answered || submitting || eliminated}
+                  aria-label={
+                    eliminated
+                      ? `${option.text} — eliminated by 50/50`
+                      : undefined
+                  }
                   onClick={() => setSingle(option.id)}
-                  className={choiceClass(state)}
+                  className={`${choiceClass(state)} ${
+                    eliminated ? "line-through opacity-40" : ""
+                  }`}
                 >
                   <span className="flex-1">{option.text}</span>
                   {state === "correct" ? <span aria-hidden>✓</span> : null}

@@ -128,6 +128,9 @@ export async function resolvePlayerImageUrls(
   }
   for (const chapter of view.chapters) {
     for (const quest of chapter.quests) {
+      if (quest.enemy?.imageAssetId) {
+        assetIds.add(quest.enemy.imageAssetId);
+      }
       for (const activity of quest.activities) {
         if (activity.question.imageAssetId) {
           assetIds.add(activity.question.imageAssetId);
@@ -155,6 +158,9 @@ export async function resolvePlayerImageUrls(
   }
   for (const chapter of view.chapters) {
     for (const quest of chapter.quests) {
+      if (quest.enemy?.imageAssetId) {
+        quest.enemy.imageUrl = urlByAsset.get(quest.enemy.imageAssetId) ?? null;
+      }
       for (const activity of quest.activities) {
         const assetId = activity.question.imageAssetId;
         if (assetId) {

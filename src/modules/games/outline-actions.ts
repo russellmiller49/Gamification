@@ -18,6 +18,7 @@ import {
   updateChapter,
   updateQuest,
 } from "@/modules/games/outline-service";
+import { getOwnedAsset } from "@/modules/media/service";
 
 const titleSchema = z.string().trim().min(1, "Title is required").max(120);
 
@@ -128,6 +129,10 @@ export async function updateQuestAction(
         encounterConfig: encounterConfigSchema,
       })
       .parse(input);
+    if (parsed.encounterConfig.enemy?.image) {
+      // Custom enemy art must be an asset this creator owns.
+      await getOwnedAsset(creatorId, parsed.encounterConfig.enemy.image.assetId);
+    }
     await updateQuest(creatorId, parsed.questId, {
       title: parsed.title,
       description: parsed.description,

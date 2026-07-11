@@ -17,6 +17,10 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import type { EncounterConfig } from "@/modules/games/encounter";
 import { updateQuestAction } from "@/modules/games/outline-actions";
+import { ImagePicker } from "@/modules/media/components/ImagePicker";
+import type { QuestionImage } from "@/modules/questions/content-schemas";
+import { BESTIARY, BESTIARY_KEYS, type BestiaryKey } from "@/modules/runtime/bestiary";
+import { BestiarySprite } from "@/modules/runtime/components/bestiary";
 
 interface QuestSettingsDialogProps {
   gameId: string;
@@ -60,8 +64,31 @@ export function QuestSettingsDialog({
   const [maxAttempts, setMaxAttempts] = useState(
     String(quest.encounterConfig.maxAttempts ?? 1),
   );
+  const enemy = quest.encounterConfig.enemy;
+  const [enemyName, setEnemyName] = useState(enemy?.name ?? "");
+  const [bestiaryKey, setBestiaryKey] = useState<BestiaryKey | "">(
+    enemy?.bestiaryKey ?? "",
+  );
+  const [enemyImage, setEnemyImage] = useState<QuestionImage | null>(
+    enemy?.image ?? null,
+  );
+  const [taunt, setTaunt] = useState(enemy?.taunt ?? "");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  function buildEnemyConfig(): EncounterConfig["enemy"] {
+    const name = enemyName.trim();
+    const tauntText = taunt.trim();
+    if (!name && !bestiaryKey && !enemyImage && !tauntText) {
+      return null;
+    }
+    return {
+      name: name || null,
+      bestiaryKey: bestiaryKey || null,
+      image: enemyImage,
+      taunt: tauntText || null,
+    };
+  }
 
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
@@ -78,6 +105,7 @@ export function QuestSettingsDialog({
           questionCount: parseOptionalInt(questionCount),
           requiredCorrect: parseOptionalInt(requiredCorrect),
           maxAttempts: parseOptionalInt(maxAttempts) ?? 1,
+          enemy: buildEnemyConfig(),
         },
       });
       if (!result.ok) {
@@ -185,6 +213,82 @@ export function QuestSettingsDialog({
                 never blocks a learner.
               </p>
             </div>
+          </fieldset>
+
+          <fieldset className="space-y-3 rounded-lg border p-3">
+            <legend className="px-1 text-sm font-medium">
+              Enemy{" "}
+              <span className="font-normal text-muted-foreground">
+                (Battle mode)
+              </span>
+            </legend>
+            <div className="space-y-1">
+              <Label htmlFor="quest-enemy-creature">Creature</Label>
+              <div className="flex items-center gap-2">
+                <select
+                  id="quest-enemy-creature"
+                  value={bestiaryKey}
+                  onChange={(event) => {
+                    const key = event.target.value as BestiaryKey | "";
+                    setBestiaryKey(key);
+                    if (key) {
+                      setEnemyImage(null); // creature or custom art, not both
+                    }
+                  }}
+                  className="h-9 min-w-0 flex-1 rounded-md border bg-background px-2 text-sm"
+                >
+                  <option value="">Auto (picked per quest)</option>
+                  {BESTIARY_KEYS.map((key) => (
+                    <option key={key} value={key}>
+                      {BESTIARY[key].label} — {BESTIARY[key].flavor}
+                    </option>
+                  ))}
+                </select>
+                {bestiaryKey ? (
+                  <span className="size-16 shrink-0 rounded-md border bg-muted/40 p-1">
+                    <BestiarySprite bestiaryKey={bestiaryKey} state="idle" />
+                  </span>
+                ) : null}
+              </div>
+            </div>
+            <div className="space-y-1">
+              <Label>Or custom art</Label>
+              <ImagePicker
+                value={enemyImage}
+                onChange={(image) => {
+                  setEnemyImage(image);
+                  if (image) {
+                    setBestiaryKey("");
+                  }
+                }}
+              />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="quest-enemy-name">Name</Label>
+              <Input
+                id="quest-enemy-name"
+                value={enemyName}
+                maxLength={40}
+                placeholder={
+                  bestiaryKey ? BESTIARY[bestiaryKey].defaultName : "Auto"
+                }
+                onChange={(event) => setEnemyName(event.target.value)}
+              />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="quest-enemy-taunt">Intro taunt</Label>
+              <Input
+                id="quest-enemy-taunt"
+                value={taunt}
+                maxLength={200}
+                placeholder={'Optional, e.g. "None shall pass!"'}
+                onChange={(event) => setTaunt(event.target.value)}
+              />
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Shown only when Battle mode is on (Customize panel). Cosmetic —
+              never affects grading. Republish to apply.
+            </p>
           </fieldset>
 
           {error ? (

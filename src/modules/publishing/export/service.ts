@@ -55,6 +55,8 @@ LIMITATIONS (compared to the hosted game)
     (no random subsets), with unlimited retries and a "Show answer" option.
   - Rich text is shown as plain text; math formulas are not rendered.
   - XP levels, quest maps, and access protection do not apply offline.
+  - Battle mode (enemies, HP, powers) is a hosted-game experience — the
+    offline copy plays as a plain practice sheet.
 `;
 }
 

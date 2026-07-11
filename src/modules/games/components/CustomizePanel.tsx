@@ -246,6 +246,7 @@ function MechanicsCard({
     mechanics.focusModeEnabled,
   );
   const [levelsEnabled, setLevelsEnabled] = useState(mechanics.levels.enabled);
+  const [battleEnabled, setBattleEnabled] = useState(mechanics.battle.enabled);
   const [thresholds, setThresholds] = useState(
     mechanics.levels.thresholds.map((level) => ({
       name: level.name,
@@ -262,6 +263,7 @@ function MechanicsCard({
         mechanics: {
           showXp,
           focusModeEnabled,
+          battle: { enabled: battleEnabled },
           levels: {
             enabled: levelsEnabled,
             thresholds: thresholds
@@ -311,6 +313,21 @@ function MechanicsCard({
           />
           Offer focus mode (plain study interface)
         </label>
+        <div className="space-y-1">
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={battleEnabled}
+              onChange={(event) => setBattleEnabled(event.target.checked)}
+              className="size-4 accent-primary"
+            />
+            Battle mode (quests play as monster battles)
+          </label>
+          <p className="pl-6 text-xs text-muted-foreground">
+            Correct answers strike the enemy; wrong answers never cost the
+            learner progress. Pick each quest&apos;s enemy in Quest settings.
+          </p>
+        </div>
         <div className="space-y-2">
           <label className="flex items-center gap-2 text-sm">
             <input

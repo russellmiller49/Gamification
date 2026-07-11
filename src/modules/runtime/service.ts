@@ -9,7 +9,20 @@ import {
   type GameDefinition,
 } from "@/modules/publishing/definition";
 import { decideAccess, type AccessDecision } from "@/modules/runtime/access";
-import type { SubmitResponseInput } from "@/modules/runtime/api-schemas";
+import type {
+  SubmitResponseInput,
+  UsePowerInput,
+} from "@/modules/runtime/api-schemas";
+import {
+  computeBattleProgress,
+  extraAttemptsByNode,
+  fiftyFiftyEligible,
+  pickFiftyFiftyEliminations,
+  POWER_COST,
+  SHIELD_EXTRA_ATTEMPTS,
+  type BattleProgress,
+  type PowerKind,
+} from "@/modules/runtime/battle";
 import {
   gradeAnswer,
   revealFor,
@@ -43,6 +56,13 @@ export interface AnsweredItem {
   explanation: string | null;
 }
 
+export interface PowerUseInfo {
+  activityNodeId: string;
+  kind: PowerKind;
+  /** Frozen effect, e.g. { eliminatedOptionIds } for FIFTY_FIFTY. */
+  payload: unknown;
+}
+
 export interface SessionProgress {
   score: number;
   xpEarned: number;
@@ -51,6 +71,8 @@ export interface SessionProgress {
   completed: boolean;
   questStates: QuestState[];
   answered: AnsweredItem[];
+  /** Null when the snapshot's battle mechanic is off. */
+  battle: (BattleProgress & { powers: PowerUseInfo[] }) | null;
 }
 
 export interface SessionPayload {
@@ -74,7 +96,9 @@ export interface SubmitResult {
   explanation: string | null;
   /** Set when this response completed its quest (XP just awarded). */
   questJustSatisfied: { questId: string; title: string; xpAwarded: number } | null;
-  progress: Omit<SessionProgress, "answered">;
+  /** Null when the snapshot's battle mechanic is off. */
+  battle: BattleProgress | null;
+  progress: Omit<SessionProgress, "answered" | "battle">;
 }
 
 type SessionWithVersion = GameSession & {
@@ -115,9 +139,50 @@ function assertSessionAccess(
   }
 }
 
+interface BattleContext {
+  enabled: boolean;
+  spends: { activityNodeId: string; kind: PowerKind; payload: unknown }[];
+  extraAttempts: ReadonlyMap<string, number>;
+}
+
+const NO_BATTLE: BattleContext = {
+  enabled: false,
+  spends: [],
+  extraAttempts: new Map(),
+};
+
+/** Battle off ⇒ zero extra queries. Pass a tx client inside transactions. */
+async function loadBattleContext(
+  db: Pick<typeof prisma, "powerUse">,
+  sessionId: string,
+  definition: GameDefinition,
+): Promise<BattleContext> {
+  if (!definition.game.mechanics.battle.enabled) {
+    return NO_BATTLE;
+  }
+  const rows = await db.powerUse.findMany({
+    where: { sessionId },
+    orderBy: { createdAt: "asc" },
+    select: { activityNodeId: true, kind: true, payload: true },
+  });
+  return {
+    enabled: true,
+    spends: rows,
+    extraAttempts: extraAttemptsByNode(rows),
+  };
+}
+
+function battleProgressOf(
+  battle: BattleContext,
+  responses: { activityNodeId: string; isCorrect: boolean; attemptNumber: number }[],
+): BattleProgress | null {
+  return battle.enabled ? computeBattleProgress(responses, battle.spends) : null;
+}
+
 function buildAnswered(
   definition: GameDefinition,
   responses: QuestionResponse[],
+  extraAttempts: ReadonlyMap<string, number>,
 ): AnsweredItem[] {
   const rollup = rollupAttempts(responses);
   // Latest attempt per node carries the displayed answer.
@@ -136,7 +201,8 @@ function buildAnswered(
       continue;
     }
     const entry = rollup.get(nodeId) ?? { attempts: 1, anyCorrect: false };
-    const maxAttempts = found.quest.encounter.maxAttempts;
+    const maxAttempts =
+      found.quest.encounter.maxAttempts + (extraAttempts.get(nodeId) ?? 0);
     const resolved = entry.anyCorrect || entry.attempts >= maxAttempts;
     answered.push({
       activityNodeId: nodeId,
@@ -155,7 +221,7 @@ function buildAnswered(
 function progressOf(
   session: GameSession,
   states: QuestState[],
-): Omit<SessionProgress, "answered"> {
+): Omit<SessionProgress, "answered" | "battle"> {
   return {
     score: session.score,
     xpEarned: session.xpEarned,
@@ -171,11 +237,18 @@ async function buildSessionPayload(
   definition: GameDefinition,
 ): Promise<SessionPayload> {
   const plan = parseActivityPlan(session.activityPlan, definition);
+  const battle = await loadBattleContext(prisma, session.id, definition);
   const responses = await prisma.questionResponse.findMany({
     where: { sessionId: session.id },
     orderBy: { createdAt: "asc" },
   });
-  const states = computeQuestStates(definition, plan, responses);
+  const states = computeQuestStates(
+    definition,
+    plan,
+    responses,
+    battle.extraAttempts,
+  );
+  const battleProgress = battleProgressOf(battle, responses);
   return {
     sessionId: session.id,
     displayName: session.displayName,
@@ -184,7 +257,10 @@ async function buildSessionPayload(
     ),
     progress: {
       ...progressOf(session, states),
-      answered: buildAnswered(definition, responses),
+      answered: buildAnswered(definition, responses, battle.extraAttempts),
+      battle: battleProgress
+        ? { ...battleProgress, powers: battle.spends }
+        : null,
     },
   };
 }
@@ -268,6 +344,7 @@ async function replayedResult(
   session: GameSession,
   definition: GameDefinition,
   plan: ActivityPlan,
+  battle: BattleContext,
 ): Promise<SubmitResult> {
   const found = findActivityNode(definition, stored.activityNodeId);
   if (!found) {
@@ -275,15 +352,23 @@ async function replayedResult(
   }
   const responses = await prisma.questionResponse.findMany({
     where: { sessionId: session.id },
-    select: { activityNodeId: true, isCorrect: true },
+    select: { activityNodeId: true, isCorrect: true, attemptNumber: true },
+    orderBy: { createdAt: "asc" },
   });
-  const states = computeQuestStates(definition, plan, responses);
+  const states = computeQuestStates(
+    definition,
+    plan,
+    responses,
+    battle.extraAttempts,
+  );
   const points = found.activity.question.points;
   const rollup = rollupAttempts(responses).get(stored.activityNodeId) ?? {
     attempts: stored.attemptNumber,
     anyCorrect: stored.isCorrect,
   };
-  const maxAttempts = found.quest.encounter.maxAttempts;
+  const maxAttempts =
+    found.quest.encounter.maxAttempts +
+    (battle.extraAttempts.get(stored.activityNodeId) ?? 0);
   const questSatisfied =
     states.find((s) => s.questId === found.quest.id)?.satisfied ?? false;
   const canRetry =
@@ -299,6 +384,7 @@ async function replayedResult(
     reveal: canRetry ? null : revealFor(found.activity.question.content),
     explanation: canRetry ? null : found.activity.question.explanation,
     questJustSatisfied: null,
+    battle: battleProgressOf(battle, responses),
     progress: progressOf(session, states),
   };
 }
@@ -312,6 +398,7 @@ export async function submitResponse(
   assertSessionAccess(session, learnerKey);
   const definition = loadDefinition(session.gameVersion.definition);
   const plan = parseActivityPlan(session.activityPlan, definition);
+  const preBattle = await loadBattleContext(prisma, sessionId, definition);
 
   // Idempotency fast path — a retry of an already-recorded submission returns
   // the stored outcome, even if the session has completed since.
@@ -321,7 +408,7 @@ export async function submitResponse(
     },
   });
   if (existing) {
-    return replayedResult(existing, session, definition, plan);
+    return replayedResult(existing, session, definition, plan, preBattle);
   }
 
   if (session.status !== "ACTIVE") {
@@ -353,8 +440,6 @@ export async function submitResponse(
     throw unprocessable(grade.reason);
   }
 
-  const maxAttempts = quest.encounter.maxAttempts;
-
   try {
     const {
       updatedSession,
@@ -362,7 +447,16 @@ export async function submitResponse(
       questJustSatisfied,
       attemptNumber,
       pointsAwarded,
+      nodeMaxAttempts,
+      battleAfter,
     } = await prisma.$transaction(async (tx) => {
+      // Re-read power spends inside the tx: a shield granted moments ago
+      // must raise this node's attempt budget consistently everywhere.
+      const battle = await loadBattleContext(tx, sessionId, definition);
+      const maxAttempts =
+        quest.encounter.maxAttempts +
+        (battle.extraAttempts.get(activity.id) ?? 0);
+
       const prior = await tx.questionResponse.findMany({
         where: { sessionId, activityNodeId: activity.id },
         select: { attemptNumber: true, isCorrect: true },
@@ -413,13 +507,25 @@ export async function submitResponse(
           isCorrect: true,
           attemptNumber: true,
         },
+        // Submission order — battle streak math depends on it.
+        orderBy: { createdAt: "asc" },
       });
       const withoutNew = responses.filter(
         (r) =>
           !(r.activityNodeId === activity.id && r.attemptNumber === attempt),
       );
-      const statesBefore = computeQuestStates(definition, plan, withoutNew);
-      const after = computeQuestStates(definition, plan, responses);
+      const statesBefore = computeQuestStates(
+        definition,
+        plan,
+        withoutNew,
+        battle.extraAttempts,
+      );
+      const after = computeQuestStates(
+        definition,
+        plan,
+        responses,
+        battle.extraAttempts,
+      );
 
       const wasSatisfied = statesBefore.find(
         (s) => s.questId === quest.id,
@@ -450,12 +556,14 @@ export async function submitResponse(
           : null,
         attemptNumber: attempt,
         pointsAwarded: awarded,
+        nodeMaxAttempts: maxAttempts,
+        battleAfter: battleProgressOf(battle, responses),
       };
     });
 
     const questSatisfiedNow =
       statesAfter.find((s) => s.questId === quest.id)?.satisfied ?? false;
-    const attemptsRemaining = Math.max(0, maxAttempts - attemptNumber);
+    const attemptsRemaining = Math.max(0, nodeMaxAttempts - attemptNumber);
     const canRetry =
       !grade.isCorrect && attemptsRemaining > 0 && !questSatisfiedNow;
     return {
@@ -470,6 +578,7 @@ export async function submitResponse(
       reveal: canRetry ? null : grade.reveal,
       explanation: canRetry ? null : question.explanation,
       questJustSatisfied,
+      battle: battleAfter,
       progress: progressOf(updatedSession, statesAfter),
     };
   } catch (error) {
@@ -490,11 +599,271 @@ export async function submitResponse(
       });
       if (stored) {
         const freshSession = await loadSession(sessionId);
-        return replayedResult(stored, freshSession, definition, plan);
+        const freshBattle = await loadBattleContext(
+          prisma,
+          sessionId,
+          definition,
+        );
+        return replayedResult(stored, freshSession, definition, plan, freshBattle);
       }
       throw conflict(
         "ALREADY_ANSWERED",
         "This question was already answered in this session",
+      );
+    }
+    throw error;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Battle powers
+// ---------------------------------------------------------------------------
+
+export type PowerEffect =
+  | { kind: "FIFTY_FIFTY"; eliminatedOptionIds: string[] }
+  | { kind: "SHIELD"; extraAttempts: number; attemptsRemaining: number }
+  | { kind: "SKIP" };
+
+export interface UsePowerResult {
+  replayed: boolean;
+  activityNodeId: string;
+  effect: PowerEffect;
+  battle: BattleProgress;
+}
+
+function effectFromStored(
+  kind: PowerKind,
+  payload: unknown,
+  attemptsRemaining: number,
+): PowerEffect {
+  if (kind === "FIFTY_FIFTY") {
+    const ids = (payload as { eliminatedOptionIds?: string[] } | null)
+      ?.eliminatedOptionIds;
+    return { kind, eliminatedOptionIds: ids ?? [] };
+  }
+  if (kind === "SHIELD") {
+    return { kind, extraAttempts: SHIELD_EXTRA_ATTEMPTS, attemptsRemaining };
+  }
+  return { kind: "SKIP" };
+}
+
+/**
+ * Spend a power token. Assist-only: powers help the learner answer but never
+ * change scoring (only attempt 1 scores, with or without powers). Token
+ * balance is derived from response history server-side, so the client can't
+ * assert tokens it didn't earn. Idempotent and single-use-per-node via DB
+ * uniques, mirroring submitResponse.
+ */
+export async function spendPower(
+  sessionId: string,
+  learnerKey: string | null,
+  input: UsePowerInput,
+): Promise<UsePowerResult> {
+  const session = await loadSession(sessionId);
+  assertSessionAccess(session, learnerKey);
+  const definition = loadDefinition(session.gameVersion.definition);
+  const plan = parseActivityPlan(session.activityPlan, definition);
+
+  if (!definition.game.mechanics.battle.enabled) {
+    throw unprocessable("Battle mode is not enabled for this game");
+  }
+
+  const nodeAttemptsRemaining = async (
+    battle: BattleContext,
+    activityNodeId: string,
+  ): Promise<number> => {
+    const found = findActivityNode(definition, activityNodeId);
+    if (!found) {
+      return 0;
+    }
+    const responses = await prisma.questionResponse.findMany({
+      where: { sessionId, activityNodeId },
+      select: { activityNodeId: true, isCorrect: true },
+    });
+    const nodeMax =
+      found.quest.encounter.maxAttempts +
+      (battle.extraAttempts.get(activityNodeId) ?? 0);
+    return Math.max(0, nodeMax - responses.length);
+  };
+
+  // Idempotency fast path: same key → replay the frozen effect.
+  const existing = await prisma.powerUse.findUnique({
+    where: {
+      sessionId_idempotencyKey: { sessionId, idempotencyKey: input.idempotencyKey },
+    },
+  });
+  if (existing) {
+    const battle = await loadBattleContext(prisma, sessionId, definition);
+    const responses = await prisma.questionResponse.findMany({
+      where: { sessionId },
+      select: { activityNodeId: true, isCorrect: true, attemptNumber: true },
+      orderBy: { createdAt: "asc" },
+    });
+    return {
+      replayed: true,
+      activityNodeId: existing.activityNodeId,
+      effect: effectFromStored(
+        existing.kind,
+        existing.payload,
+        await nodeAttemptsRemaining(battle, existing.activityNodeId),
+      ),
+      battle: computeBattleProgress(responses, battle.spends),
+    };
+  }
+
+  if (session.status !== "ACTIVE") {
+    throw conflict("SESSION_COMPLETED", "This session is already complete");
+  }
+
+  const found = findActivityNode(definition, input.activityNodeId);
+  if (!found) {
+    throw notFound("Activity not found in this game version");
+  }
+  const { quest, activity } = found;
+  if (!(plan[quest.id] ?? []).includes(activity.id)) {
+    throw unprocessable("This question is not part of your session");
+  }
+
+  try {
+    const { effect, battleAfter } = await prisma.$transaction(async (tx) => {
+      const battle = await loadBattleContext(tx, sessionId, definition);
+      const responses = await tx.questionResponse.findMany({
+        where: { sessionId },
+        select: { activityNodeId: true, isCorrect: true, attemptNumber: true },
+        orderBy: { createdAt: "asc" },
+      });
+      const progress = computeBattleProgress(responses, battle.spends);
+      if (progress.tokensAvailable < POWER_COST) {
+        throw unprocessable("No power tokens available");
+      }
+
+      // Powers apply only to live questions: quest not yet satisfied and the
+      // node unresolved. This keeps shields monotone — already-awarded quest
+      // XP can never be contradicted by a late grant.
+      const states = computeQuestStates(
+        definition,
+        plan,
+        responses,
+        battle.extraAttempts,
+      );
+      if (states.find((s) => s.questId === quest.id)?.satisfied) {
+        throw unprocessable("This quest is already cleared");
+      }
+      const rollup = rollupAttempts(responses).get(activity.id);
+      const nodeMax =
+        quest.encounter.maxAttempts +
+        (battle.extraAttempts.get(activity.id) ?? 0);
+      const nodeResolved =
+        rollup !== undefined &&
+        (rollup.anyCorrect || rollup.attempts >= nodeMax);
+      if (nodeResolved) {
+        throw unprocessable("This question is already settled");
+      }
+
+      let payload: Prisma.InputJsonValue | undefined;
+      let builtEffect: PowerEffect;
+      if (input.kind === "FIFTY_FIFTY") {
+        const content = activity.question.content;
+        if (!fiftyFiftyEligible(content) || content.kind !== "MCQ_SINGLE") {
+          throw unprocessable("This power doesn't work on this question type");
+        }
+        const eliminatedOptionIds = pickFiftyFiftyEliminations(
+          content,
+          `${sessionId}:5050:${activity.id}`,
+        );
+        payload = { eliminatedOptionIds };
+        builtEffect = { kind: "FIFTY_FIFTY", eliminatedOptionIds };
+      } else if (input.kind === "SHIELD") {
+        builtEffect = {
+          kind: "SHIELD",
+          extraAttempts: SHIELD_EXTRA_ATTEMPTS,
+          attemptsRemaining:
+            Math.max(0, nodeMax - (rollup?.attempts ?? 0)) +
+            SHIELD_EXTRA_ATTEMPTS,
+        };
+      } else {
+        // SKIP is a navigation aid — pointless when no OTHER node is open.
+        // This node is unresolved (guarded above), so it contributes 1 to
+        // planned - resolved; anything beyond that is skippable-to.
+        const questState = states.find((s) => s.questId === quest.id);
+        const openNodes =
+          (questState?.planned ?? 0) - (questState?.resolved ?? 0);
+        if (openNodes <= 1) {
+          throw unprocessable("There is nothing to skip to in this quest");
+        }
+        builtEffect = { kind: "SKIP" };
+      }
+
+      await tx.powerUse.create({
+        data: {
+          sessionId,
+          activityNodeId: activity.id,
+          kind: input.kind,
+          ...(payload !== undefined ? { payload } : {}),
+          idempotencyKey: input.idempotencyKey,
+        },
+      });
+
+      // Close the double-spend race: with our row committed-to-be, the spend
+      // count must still fit the earned total. (Two spends racing on
+      // different nodes can each miss the other's uncommitted row — the
+      // re-count catches every already-committed case; the residual window
+      // floors tokensAvailable at 0 and is harmless.)
+      const spendCount = await tx.powerUse.count({ where: { sessionId } });
+      if (spendCount * POWER_COST > progress.tokensEarned) {
+        throw unprocessable("No power tokens available");
+      }
+
+      const spendsAfter = [
+        ...battle.spends,
+        { activityNodeId: activity.id, kind: input.kind, payload: payload ?? null },
+      ];
+      return {
+        effect: builtEffect,
+        battleAfter: computeBattleProgress(responses, spendsAfter),
+      };
+    });
+
+    return {
+      replayed: false,
+      activityNodeId: activity.id,
+      effect,
+      battle: battleAfter,
+    };
+  } catch (error) {
+    if (
+      error instanceof Prisma.PrismaClientKnownRequestError &&
+      error.code === "P2002"
+    ) {
+      const stored = await prisma.powerUse.findUnique({
+        where: {
+          sessionId_idempotencyKey: {
+            sessionId,
+            idempotencyKey: input.idempotencyKey,
+          },
+        },
+      });
+      if (stored) {
+        const battle = await loadBattleContext(prisma, sessionId, definition);
+        const responses = await prisma.questionResponse.findMany({
+          where: { sessionId },
+          select: { activityNodeId: true, isCorrect: true, attemptNumber: true },
+          orderBy: { createdAt: "asc" },
+        });
+        return {
+          replayed: true,
+          activityNodeId: stored.activityNodeId,
+          effect: effectFromStored(
+            stored.kind,
+            stored.payload,
+            await nodeAttemptsRemaining(battle, stored.activityNodeId),
+          ),
+          battle: computeBattleProgress(responses, battle.spends),
+        };
+      }
+      throw conflict(
+        "CONFLICT",
+        "This power was already used on this question",
       );
     }
     throw error;

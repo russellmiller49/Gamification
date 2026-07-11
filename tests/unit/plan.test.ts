@@ -66,6 +66,7 @@ function definition(
         showXp: true,
         levels: { enabled: false, thresholds: [{ name: "Novice", xp: 0 }] },
         focusModeEnabled: false,
+        battle: { enabled: false },
       },
     },
     totals: {
@@ -91,6 +92,7 @@ function definition(
             questionCount: quest.questionCount ?? null,
             requiredCorrect: quest.requiredCorrect ?? null,
             maxAttempts: quest.maxAttempts ?? 1,
+            enemy: null,
           },
           activities: quest.activityIds.map((activityId, order) => ({
             id: activityId,
@@ -181,6 +183,28 @@ describe("computeQuestStates", () => {
       { activityNodeId: "a1", isCorrect: false },
     ]);
     expect(states[0]!.satisfied).toBe(false);
+  });
+
+  it("a shield (extraAttempts) keeps an exhausted node unresolved", () => {
+    const singleTry = definition([
+      { id: "q1", activityIds: ["a1", "a2"], maxAttempts: 1 },
+    ]);
+    const singlePlan = fullPlan(singleTry);
+    const responses = [
+      { activityNodeId: "a1", isCorrect: false },
+      { activityNodeId: "a2", isCorrect: false },
+    ];
+    // Without the shield both nodes are resolved → quest satisfied.
+    const bare = computeQuestStates(singleTry, singlePlan, responses);
+    expect(bare[0]).toMatchObject({ resolved: 2, satisfied: true });
+    // A shield on a1 leaves it open for the granted retry.
+    const shielded = computeQuestStates(
+      singleTry,
+      singlePlan,
+      responses,
+      new Map([["a1", 1]]),
+    );
+    expect(shielded[0]).toMatchObject({ resolved: 1, satisfied: false });
   });
 });
 

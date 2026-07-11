@@ -73,6 +73,15 @@ test("creator builds and publishes a game; a learner completes it; results appea
   await expect(tfDialog).toBeHidden();
   await expect(page.getByText(TF_STEM)).toBeVisible();
 
+  // --- Enables battle mode (Customize panel) ----------------------------------
+  await page
+    .getByLabel("Battle mode (quests play as monster battles)")
+    .check();
+  await page.getByRole("button", { name: "Save mechanics" }).click();
+  await expect(
+    page.getByText(/Mechanics saved/).first(),
+  ).toBeVisible();
+
   // --- Publishes and gets the share link -------------------------------------
   await page.getByRole("button", { name: "Publish", exact: true }).click();
   const shareLink = page.getByLabel("Share link");
@@ -95,6 +104,8 @@ test("creator builds and publishes a game; a learner completes it; results appea
   await learnerPage.getByRole("button", { name: "Start" }).click();
 
   await expect(learnerPage.getByText(QUESTION_STEM)).toBeVisible();
+  // Battle mode: the enemy fields a full HP bar (2 questions → 2 HP).
+  await expect(learnerPage.getByText("HP 2 / 2")).toBeVisible();
   await learnerPage.getByRole("radio", { name: CORRECT_OPTION }).click();
   await learnerPage.getByRole("button", { name: "Submit answer" }).click();
 
@@ -102,6 +113,9 @@ test("creator builds and publishes a game; a learner completes it; results appea
   await expect(
     learnerPage.getByText("Bronchioles have no cartilage in their walls."),
   ).toBeVisible();
+  // The hit landed: HP dropped and the battle narrates it.
+  await expect(learnerPage.getByText("HP 1 / 2")).toBeVisible();
+  await expect(learnerPage.getByText(/Direct hit!/)).toBeVisible();
   await learnerPage.getByRole("button", { name: "Next" }).click();
 
   // Second question: true/false.
@@ -109,9 +123,9 @@ test("creator builds and publishes a game; a learner completes it; results appea
   await learnerPage.getByRole("radio", { name: "True", exact: true }).click();
   await learnerPage.getByRole("button", { name: "Submit answer" }).click();
   await expect(learnerPage.getByText(/Correct!/)).toBeVisible();
-  // Answering the quest's last question clears it → interstitial → results.
+  // Answering the quest's last question defeats the enemy → interstitial.
   await learnerPage.getByRole("button", { name: "Continue" }).click();
-  await expect(learnerPage.getByText("Quest cleared")).toBeVisible();
+  await expect(learnerPage.getByText("Enemy defeated!")).toBeVisible();
   await learnerPage.getByRole("button", { name: "See your results" }).click();
 
   await expect(learnerPage.getByText("Quest complete")).toBeVisible();

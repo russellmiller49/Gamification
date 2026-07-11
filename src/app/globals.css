@@ -128,3 +128,102 @@
     @apply font-sans;
   }
 }
+/* ---------------------------------------------------------------------------
+ * Battle mode. All movement is gated behind prefers-reduced-motion; state
+ * changes stay visible without it via the opacity/filter fallbacks below.
+ * ------------------------------------------------------------------------- */
+
+.qf-enemy {
+  width: 100%;
+  height: 100%;
+}
+
+.qf-enemy--defeated {
+  opacity: 0.45;
+  filter: grayscale(0.6);
+  transition:
+    opacity 300ms ease,
+    filter 300ms ease;
+}
+
+.qf-hp-fill {
+  transition: width 400ms ease;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes qf-bob {
+    0%,
+    100% {
+      transform: translateY(0);
+    }
+    50% {
+      transform: translateY(-5px);
+    }
+  }
+  @keyframes qf-flinch {
+    0% {
+      transform: translateX(0);
+      filter: brightness(1);
+    }
+    20% {
+      transform: translateX(-7px);
+      filter: brightness(1.6);
+    }
+    45% {
+      transform: translateX(6px);
+    }
+    70% {
+      transform: translateX(-3px);
+    }
+    100% {
+      transform: translateX(0);
+      filter: brightness(1);
+    }
+  }
+  @keyframes qf-slump {
+    0% {
+      transform: rotate(0) translateY(0);
+    }
+    100% {
+      transform: rotate(8deg) translateY(10px);
+    }
+  }
+  @keyframes qf-float-up {
+    0% {
+      transform: translateY(0);
+      opacity: 1;
+    }
+    100% {
+      transform: translateY(-30px);
+      opacity: 0;
+    }
+  }
+  @keyframes qf-strike {
+    0%,
+    100% {
+      transform: translateX(0);
+    }
+    30% {
+      transform: translateX(5px);
+    }
+    60% {
+      transform: translateX(-4px);
+    }
+  }
+
+  .qf-enemy--idle {
+    animation: qf-bob 3s ease-in-out infinite;
+  }
+  .qf-enemy--hit {
+    animation: qf-flinch 400ms ease-out;
+  }
+  .qf-enemy--defeated {
+    animation: qf-slump 600ms ease-in forwards;
+  }
+  .qf-damage-number {
+    animation: qf-float-up 800ms ease-out forwards;
+  }
+  .qf-strike-frame {
+    animation: qf-strike 300ms ease-out;
+  }
+}

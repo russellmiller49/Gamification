@@ -70,6 +70,7 @@ export const questNodeSchema = z.object({
     questionCount: null,
     requiredCorrect: null,
     maxAttempts: 1,
+    enemy: null,
   }),
   activities: z.array(activityNodeSchema).min(1),
 });

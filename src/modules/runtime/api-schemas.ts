@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { POWER_KINDS } from "@/modules/runtime/battle";
+
 export const startSessionSchema = z.object({
   displayName: z
     .string()
@@ -19,7 +21,14 @@ export const submitResponseSchema = z.object({
   hintUsed: z.boolean().default(false),
 });
 
+export const usePowerSchema = z.object({
+  idempotencyKey: z.uuid(),
+  kind: z.enum(POWER_KINDS),
+  activityNodeId: z.string().min(1),
+});
+
 export type StartSessionInput = z.infer<typeof startSessionSchema>;
 // Input side: hintUsed may be omitted (defaults to false at parse time and
 // in the service), which keeps direct service callers (tests) ergonomic.
 export type SubmitResponseInput = z.input<typeof submitResponseSchema>;
+export type UsePowerInput = z.infer<typeof usePowerSchema>;

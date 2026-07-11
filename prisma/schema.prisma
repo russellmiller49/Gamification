@@ -56,6 +56,12 @@ enum SessionStatus {
   ABANDONED
 }
 
+enum PowerKind {
+  FIFTY_FIFTY
+  SHIELD
+  SKIP
+}
+
 enum LearnerKind {
   ANONYMOUS
   REGISTERED
@@ -337,9 +343,31 @@ model GameSession {
   gameVersion GameVersion        @relation(fields: [gameVersionId], references: [id])
   learner     Learner            @relation(fields: [learnerId], references: [id])
   responses   QuestionResponse[]
+  powerUses   PowerUse[]
 
   @@index([gameId, startedAt])
   @@index([gameVersionId, status])
+}
+
+// Battle-mode power spends. One row per use; DB uniques give idempotent
+// replay and one-power-per-node under concurrency (insert-then-catch-P2002,
+// same pattern as QuestionResponse).
+model PowerUse {
+  id             String    @id @default(cuid())
+  sessionId      String
+  // Snapshot node id — same convention as QuestionResponse.activityNodeId.
+  activityNodeId String
+  kind           PowerKind
+  // Frozen effect (e.g. { eliminatedOptionIds }) replayed on retries.
+  payload        Json?
+  idempotencyKey String
+  createdAt      DateTime  @default(now())
+
+  session GameSession @relation(fields: [sessionId], references: [id])
+
+  @@unique([sessionId, idempotencyKey])
+  @@unique([sessionId, activityNodeId, kind])
+  @@index([sessionId])
 }
 
 model QuestionResponse {

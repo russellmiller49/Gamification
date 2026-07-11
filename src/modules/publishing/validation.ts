@@ -12,6 +12,23 @@ export interface PublishIssue {
   message: string;
 }
 
+/** Detects the one enemy-config mistake worth a specific message. */
+function enemyImageMissingAlt(rawEncounter: unknown): boolean {
+  if (typeof rawEncounter !== "object" || rawEncounter === null) {
+    return false;
+  }
+  const enemy = (rawEncounter as { enemy?: unknown }).enemy;
+  if (typeof enemy !== "object" || enemy === null) {
+    return false;
+  }
+  const image = (enemy as { image?: unknown }).image;
+  if (typeof image !== "object" || image === null) {
+    return false;
+  }
+  const altText = (image as { altText?: unknown }).altText;
+  return typeof altText !== "string" || altText.trim().length === 0;
+}
+
 /**
  * Minimal structural shape the validator needs — matches the draft graph
  * loaded by getGameWithStructure, but kept structural so unit tests can
@@ -95,11 +112,19 @@ export function validateGameForPublish(
       if (quest.encounterConfig !== null && quest.encounterConfig !== undefined) {
         const encounter = encounterConfigSchema.safeParse(quest.encounterConfig);
         if (!encounter.success) {
-          push(
-            `${questPath}.encounter`,
-            "INVALID_ENCOUNTER",
-            `Quest "${quest.title}" has an invalid encounter configuration.`,
-          );
+          if (enemyImageMissingAlt(quest.encounterConfig)) {
+            push(
+              `${questPath}.encounter`,
+              "BATTLE_ENEMY_IMAGE_ALT",
+              `Quest "${quest.title}"'s enemy image needs alternative text.`,
+            );
+          } else {
+            push(
+              `${questPath}.encounter`,
+              "INVALID_ENCOUNTER",
+              `Quest "${quest.title}" has an invalid encounter configuration.`,
+            );
+          }
         } else {
           const total = quest.activities.length;
           const asked = encounter.data.questionCount ?? total;

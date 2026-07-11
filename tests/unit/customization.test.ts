@@ -79,11 +79,28 @@ describe("map config", () => {
 });
 
 describe("mechanics + levels", () => {
-  it("defaults are XP on, levels off, focus off", () => {
+  it("defaults are XP on, levels off, focus off, battle off", () => {
     const mechanics = parseMechanics(null);
     expect(mechanics.showXp).toBe(true);
     expect(mechanics.levels.enabled).toBe(false);
     expect(mechanics.focusModeEnabled).toBe(false);
+    expect(mechanics.battle.enabled).toBe(false);
+  });
+
+  it("legacy stored mechanics (pre-battle) parse with battle off", () => {
+    const legacy = parseMechanics({
+      showXp: false,
+      levels: { enabled: false, thresholds: [{ name: "Novice", xp: 0 }] },
+      focusModeEnabled: true,
+    });
+    expect(legacy.showXp).toBe(false);
+    expect(legacy.battle.enabled).toBe(false);
+  });
+
+  it("round-trips battle enabled", () => {
+    expect(parseMechanics({ battle: { enabled: true } }).battle.enabled).toBe(
+      true,
+    );
   });
 
   it("levelForXp returns null when disabled and the right tier when enabled", () => {

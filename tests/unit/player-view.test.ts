@@ -26,6 +26,7 @@ function definitionWith(content: QuestionContent): GameDefinition {
         showXp: true,
         levels: { enabled: false, thresholds: [{ name: "Novice", xp: 0 }] },
         focusModeEnabled: false,
+        battle: { enabled: false },
       },
     },
     totals: { chapters: 1, quests: 1, activities: 1, maxScore: 10, maxXp: 50 },
@@ -46,6 +47,7 @@ function definitionWith(content: QuestionContent): GameDefinition {
               questionCount: null,
               requiredCorrect: null,
               maxAttempts: 1,
+              enemy: null,
             },
             activities: [
               {
@@ -145,6 +147,35 @@ describe("toPlayerView — answer stripping", () => {
       expect(serialized).not.toContain("secret answer");
       expect(serialized).not.toContain("explanation");
     }
+  });
+});
+
+describe("toPlayerView — battle enemy projection", () => {
+  it("carries the enemy config (no grading data) and leaves imageUrl unresolved", () => {
+    const definition = definitionWith(mcqContent);
+    definition.chapters[0]!.quests[0]!.encounter.enemy = {
+      name: "Nebula Leviathan",
+      bestiaryKey: "void-serpent",
+      image: null,
+      taunt: "No specimen escapes my lab…",
+    };
+    const view = toPlayerView(definition, "seed");
+    expect(view.chapters[0]!.quests[0]!.enemy).toEqual({
+      name: "Nebula Leviathan",
+      bestiaryKey: "void-serpent",
+      taunt: "No specimen escapes my lab…",
+      imageAssetId: null,
+      imageAlt: null,
+      imageUrl: null,
+    });
+    // Still nothing secret in the serialized view.
+    const serialized = JSON.stringify(view);
+    expect(serialized).not.toContain("correctOptionId");
+  });
+
+  it("projects null for quests without an enemy", () => {
+    const view = toPlayerView(definitionWith(mcqContent), "seed");
+    expect(view.chapters[0]!.quests[0]!.enemy).toBeNull();
   });
 });
 

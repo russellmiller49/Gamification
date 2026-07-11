@@ -8,6 +8,19 @@ import { levelForXp } from "@/modules/games/customization";
 import type { RuntimeTheme } from "@/modules/games/themes";
 import type { GameDefinition } from "@/modules/publishing/definition";
 import type { LearnerAnswer } from "@/modules/runtime/answers";
+import {
+  computeBattleProgress,
+  defaultEnemyFor,
+  enemyHpFor,
+  extraAttemptsByNode,
+  fiftyFiftyEligible,
+  pickFiftyFiftyEliminations,
+  POWER_COST,
+  type BattleProgress,
+  type PowerKind,
+  type PowerSpendRow,
+} from "@/modules/runtime/battle";
+import { BESTIARY, type BestiaryKey } from "@/modules/runtime/bestiary";
 import { gradeAnswer } from "@/modules/runtime/grading";
 import {
   allQuestsSatisfied,
@@ -18,9 +31,15 @@ import {
 } from "@/modules/runtime/plan";
 import type {
   PlayerGameView,
+  PlayerQuest,
   PlayerQuestion,
 } from "@/modules/runtime/player-view";
 import { toPlayerView } from "@/modules/runtime/player-view";
+import {
+  BattleScene,
+  type BattleEnemyView,
+  type BattleEvent,
+} from "@/modules/runtime/components/battle/BattleScene";
 import { CompletionScreen } from "@/modules/runtime/components/CompletionScreen";
 import { QuestDoneScreen } from "@/modules/runtime/components/QuestDoneScreen";
 import { QuestMap } from "@/modules/runtime/components/QuestMap";
@@ -106,8 +125,20 @@ export function PlayerShell({
   const [resolvedIds, setResolvedIds] = useState<Set<string>>(new Set());
   // Preview grading needs the running attempt list to recompute quest states.
   const [previewResponses, setPreviewResponses] = useState<
-    { activityNodeId: string; isCorrect: boolean }[]
+    { activityNodeId: string; isCorrect: boolean; attemptNumber: number }[]
   >([]);
+  // Battle mode (presentation over the encounter engine).
+  const [battleProgress, setBattleProgress] = useState<BattleProgress | null>(
+    null,
+  );
+  const [spentPowers, setSpentPowers] = useState<
+    { activityNodeId: string; kind: PowerKind; payload: unknown }[]
+  >([]);
+  const [enemyEvent, setEnemyEvent] = useState<{
+    kind: BattleEvent;
+    nonce: number;
+  }>({ kind: null, nonce: 0 });
+  const [spendingPower, setSpendingPower] = useState(false);
   const [currentQuestId, setCurrentQuestId] = useState<string | null>(null);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [feedback, setFeedback] = useState<FeedbackView | null>(null);
@@ -125,6 +156,8 @@ export function PlayerShell({
   const questionShownAtRef = useRef<number | null>(null);
 
   const effectiveTheme = focusMode ? FOCUS_THEME : theme;
+  // Battle is presentation only, and focus mode strips it entirely.
+  const battleOn = mechanics.battle.enabled && !focusMode;
 
   const questList = useMemo(
     () =>
@@ -234,6 +267,15 @@ export function PlayerShell({
           completed: boolean;
           questStates: QuestState[];
           answered: { activityNodeId: string; resolved: boolean }[];
+          battle:
+            | (BattleProgress & {
+                powers: {
+                  activityNodeId: string;
+                  kind: PowerKind;
+                  payload: unknown;
+                }[];
+              })
+            | null;
         };
       },
       focus: boolean,
@@ -250,6 +292,9 @@ export function PlayerShell({
       setXpEarned(payload.progress.xpEarned);
       setCompleted(payload.progress.completed);
       setResolvedIds(resolved);
+      setBattleProgress(payload.progress.battle);
+      setSpentPowers(payload.progress.battle?.powers ?? []);
+      setEnemyEvent({ kind: null, nonce: 0 });
       setFeedback(null);
       setPendingQuestDone(null);
       idempotencyKeyRef.current = null;
@@ -316,6 +361,11 @@ export function PlayerShell({
         [],
       );
       setQuestStates(states);
+      setBattleProgress(
+        mechanics.battle.enabled && !focus
+          ? computeBattleProgress([], [])
+          : null,
+      );
       questionShownAtRef.current = Date.now();
       landAfterLoad(playerView, false, new Set(), focus);
       return;
@@ -371,19 +421,33 @@ export function PlayerShell({
         return;
       }
       const plan = fullPlan(previewDefinition);
+      const priorAttempts =
+        rollupAttempts(previewResponses).get(item.activityNodeId)?.attempts ?? 0;
+      const attempts = priorAttempts + 1;
       const nextResponses = [
         ...previewResponses,
-        { activityNodeId: item.activityNodeId, isCorrect: grade.isCorrect },
+        {
+          activityNodeId: item.activityNodeId,
+          isCorrect: grade.isCorrect,
+          attemptNumber: attempts,
+        },
       ];
+      const previewSpendRows: PowerSpendRow[] = spentPowers.map((spend) => ({
+        activityNodeId: spend.activityNodeId,
+        kind: spend.kind,
+      }));
+      const previewExtra = extraAttemptsByNode(previewSpendRows);
       const statesBefore = computeQuestStates(
         previewDefinition,
         plan,
         previewResponses,
+        previewExtra,
       );
       const statesAfter = computeQuestStates(
         previewDefinition,
         plan,
         nextResponses,
+        previewExtra,
       );
       const wasSatisfied = statesBefore.find(
         (s) => s.questId === item.questId,
@@ -393,9 +457,9 @@ export function PlayerShell({
       )?.satisfied;
       const becameSatisfied = !wasSatisfied && Boolean(isSatisfied);
 
-      const attempts =
-        (rollupAttempts(nextResponses).get(item.activityNodeId)?.attempts ?? 1);
-      const maxAttempts = questNode.encounter.maxAttempts;
+      const maxAttempts =
+        questNode.encounter.maxAttempts +
+        (previewExtra.get(item.activityNodeId) ?? 0);
       const canRetry =
         !grade.isCorrect && attempts < maxAttempts && !isSatisfied;
       const firstAttempt = attempts === 1;
@@ -419,6 +483,15 @@ export function PlayerShell({
         setResolvedIds((previous) =>
           new Set(previous).add(item.activityNodeId),
         );
+      }
+      if (battleOn) {
+        setBattleProgress(
+          computeBattleProgress(nextResponses, previewSpendRows),
+        );
+        setEnemyEvent((previous) => ({
+          kind: grade.isCorrect ? "hit" : canRetry ? "strike" : "wear",
+          nonce: previous.nonce + 1,
+        }));
       }
       setFeedback({
         isCorrect: grade.isCorrect,
@@ -485,6 +558,13 @@ export function PlayerShell({
       if (!focusMode) {
         setPendingQuestDone(result.questJustSatisfied);
       }
+      if (battleOn && result.battle) {
+        setBattleProgress(result.battle);
+        setEnemyEvent((previous) => ({
+          kind: result.isCorrect ? "hit" : result.canRetry ? "strike" : "wear",
+          nonce: previous.nonce + 1,
+        }));
+      }
       setFeedback({
         isCorrect: result.isCorrect,
         correctness: result.correctness,
@@ -505,13 +585,36 @@ export function PlayerShell({
     setFeedback(null);
     idempotencyKeyRef.current = null;
     questionShownAtRef.current = Date.now();
+    setEnemyEvent((previous) => ({ kind: null, nonce: previous.nonce }));
     setRetryNonce((nonce) => nonce + 1);
+  }
+
+  /** Move to the next unresolved question in this quest (wraps around). */
+  function advanceWithinQuest(): boolean {
+    const nextIndex = currentItems.findIndex(
+      (item, index) =>
+        index > currentIndex && !resolvedIds.has(item.activityNodeId),
+    );
+    if (nextIndex >= 0) {
+      setCurrentIndex(nextIndex);
+      return true;
+    }
+    const anyUnresolved = currentItems.findIndex(
+      (item, index) =>
+        index !== currentIndex && !resolvedIds.has(item.activityNodeId),
+    );
+    if (anyUnresolved >= 0) {
+      setCurrentIndex(anyUnresolved);
+      return true;
+    }
+    return false;
   }
 
   function handleNext() {
     setFeedback(null);
     idempotencyKeyRef.current = null;
     questionShownAtRef.current = Date.now();
+    setEnemyEvent((previous) => ({ kind: null, nonce: previous.nonce }));
 
     if (pendingQuestDone) {
       setQuestDone(pendingQuestDone);
@@ -531,23 +634,114 @@ export function PlayerShell({
       return;
     }
 
-    const nextIndex = currentItems.findIndex(
-      (item, index) =>
-        index > currentIndex && !resolvedIds.has(item.activityNodeId),
-    );
-    if (nextIndex >= 0) {
-      setCurrentIndex(nextIndex);
-      return;
-    }
-    const anyUnresolved = currentItems.findIndex(
-      (item) => !resolvedIds.has(item.activityNodeId),
-    );
-    if (anyUnresolved >= 0) {
-      setCurrentIndex(anyUnresolved);
+    if (advanceWithinQuest()) {
       return;
     }
     // Quest exhausted but game continues.
     setPhase(focusMode || questList.length === 1 ? "complete" : "map");
+  }
+
+  async function handleSpendPower(kind: PowerKind) {
+    const item = currentItems[currentIndex];
+    if (!item || spendingPower || submitting || feedback) {
+      return;
+    }
+
+    if (mode === "preview") {
+      if (!previewDefinition || !battleProgress) {
+        return;
+      }
+      if (battleProgress.tokensAvailable < POWER_COST) {
+        return;
+      }
+      let payload: unknown = null;
+      if (kind === "FIFTY_FIFTY") {
+        const node = previewDefinition.chapters
+          .flatMap((chapter) => chapter.quests)
+          .flatMap((quest) => quest.activities)
+          .find((activity) => activity.id === item.activityNodeId);
+        if (!node || node.question.content.kind !== "MCQ_SINGLE") {
+          return;
+        }
+        payload = {
+          eliminatedOptionIds: pickFiftyFiftyEliminations(
+            node.question.content,
+            `preview:5050:${item.activityNodeId}`,
+          ),
+        };
+      }
+      const nextSpends = [
+        ...spentPowers,
+        { activityNodeId: item.activityNodeId, kind, payload },
+      ];
+      setSpentPowers(nextSpends);
+      setBattleProgress(
+        computeBattleProgress(
+          previewResponses,
+          nextSpends.map((s) => ({
+            activityNodeId: s.activityNodeId,
+            kind: s.kind,
+          })),
+        ),
+      );
+      if (kind === "SKIP") {
+        idempotencyKeyRef.current = null;
+        questionShownAtRef.current = Date.now();
+        advanceWithinQuest();
+      }
+      return;
+    }
+
+    if (!sessionId) {
+      return;
+    }
+    setSpendingPower(true);
+    try {
+      const response = await fetch(`/api/play/sessions/${sessionId}/powers`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          idempotencyKey: crypto.randomUUID(),
+          kind,
+          activityNodeId: item.activityNodeId,
+        }),
+      });
+      if (!response.ok) {
+        const body = await response.json().catch(() => null);
+        const code = body?.error?.code as string | undefined;
+        if (code === "SESSION_COMPLETED") {
+          const stateResponse = await fetch(`/api/play/sessions/${sessionId}`);
+          if (stateResponse.ok) {
+            applySessionPayload(await stateResponse.json(), focusMode);
+          }
+        } else {
+          toast.error(body?.error?.message ?? "That power isn't available.");
+        }
+        return;
+      }
+      const result = await response.json();
+      setBattleProgress(result.battle);
+      setSpentPowers((previous) => [
+        ...previous,
+        {
+          activityNodeId: item.activityNodeId,
+          kind,
+          payload:
+            result.effect.kind === "FIFTY_FIFTY"
+              ? { eliminatedOptionIds: result.effect.eliminatedOptionIds }
+              : null,
+        },
+      ]);
+      if (kind === "SKIP") {
+        idempotencyKeyRef.current = null;
+        questionShownAtRef.current = Date.now();
+        advanceWithinQuest();
+      }
+    } catch {
+      toast.error("Connection problem — the power wasn't used.");
+    } finally {
+      setSpendingPower(false);
+    }
   }
 
   function handleQuestDoneContinue() {
@@ -577,12 +771,66 @@ export function PlayerShell({
     setFeedback(null);
     setPendingQuestDone(null);
     setQuestDone(null);
+    setBattleProgress(null);
+    setSpentPowers([]);
+    setEnemyEvent({ kind: null, nonce: 0 });
     setPhase("start");
   }
 
   const currentItem = currentItems[currentIndex];
   const currentQuestState =
     questStates.find((state) => state.questId === currentItem?.questId) ?? null;
+
+  // ----- battle derivations for the current question -----
+  const resolveEnemyView = useCallback(
+    (quest: PlayerQuest): BattleEnemyView => {
+      const configured = quest.enemy;
+      const fallback = defaultEnemyFor(quest.id);
+      const bestiaryKey = configured?.imageUrl
+        ? null
+        : ((configured?.bestiaryKey as BestiaryKey | null) ??
+          fallback.bestiaryKey);
+      return {
+        name:
+          configured?.name ??
+          (bestiaryKey ? BESTIARY[bestiaryKey].defaultName : fallback.name),
+        bestiaryKey,
+        imageUrl: configured?.imageUrl ?? null,
+        imageAlt: configured?.imageAlt ?? null,
+        taunt: configured?.taunt ?? null,
+      };
+    },
+    [],
+  );
+  const currentQuest: PlayerQuest | null = currentItem
+    ? (questList.find((entry) => entry.quest.id === currentItem.questId)
+        ?.quest ?? null)
+    : null;
+  const battleEnemy: BattleEnemyView | null =
+    battleOn && currentQuest ? resolveEnemyView(currentQuest) : null;
+  const questDoneQuest: PlayerQuest | null = questDone
+    ? (questList.find((entry) => entry.quest.id === questDone.questId)?.quest ??
+      null)
+    : null;
+  const questDoneEnemy: BattleEnemyView | null =
+    battleOn && questDoneQuest ? resolveEnemyView(questDoneQuest) : null;
+  const currentNodePowers = currentItem
+    ? spentPowers.filter(
+        (spend) => spend.activityNodeId === currentItem.activityNodeId,
+      )
+    : [];
+  const eliminatedOptionIds = currentNodePowers
+    .filter((spend) => spend.kind === "FIFTY_FIFTY")
+    .flatMap(
+      (spend) =>
+        (spend.payload as { eliminatedOptionIds?: string[] } | null)
+          ?.eliminatedOptionIds ?? [],
+    );
+  const powerUsed = (kind: PowerKind) =>
+    currentNodePowers.some((spend) => spend.kind === kind);
+  const unresolvedInQuest = currentItems.filter(
+    (item) => !resolvedIds.has(item.activityNodeId),
+  ).length;
   const progressCurrent = focusMode
     ? resolvedIds.size
     : (currentQuestState?.resolved ?? 0);
@@ -675,20 +923,61 @@ export function PlayerShell({
         ) : null}
 
         {phase === "playing" && currentItem ? (
-          <QuestionCard
-            key={`${currentItem.activityNodeId}:${retryNonce}`}
-            question={currentItem.question}
-            questTitle={currentItem.questTitle}
-            index={currentIndex}
-            total={currentItems.length}
-            feedback={feedback}
-            submitting={submitting}
-            nextLabel={nextLabel}
-            theme={effectiveTheme}
-            onSubmit={handleSubmit}
-            onNext={handleNext}
-            onRetry={handleRetry}
-          />
+          battleOn && battleEnemy && currentQuestState ? (
+            <BattleScene
+              enemy={battleEnemy}
+              hp={enemyHpFor(currentQuestState).hp}
+              maxHp={enemyHpFor(currentQuestState).maxHp}
+              battle={battleProgress}
+              event={enemyEvent.kind}
+              eventNonce={enemyEvent.nonce}
+              showTaunt={currentQuestState.answered === 0}
+              fiftyFifty={{
+                eligible: fiftyFiftyEligible(currentItem.question.content),
+                used: powerUsed("FIFTY_FIFTY"),
+              }}
+              shield={{ eligible: true, used: powerUsed("SHIELD") }}
+              skip={{
+                eligible: unresolvedInQuest > 1,
+                used: powerUsed("SKIP"),
+              }}
+              powersLocked={submitting || feedback !== null}
+              spending={spendingPower}
+              theme={effectiveTheme}
+              onUsePower={handleSpendPower}
+            >
+              <QuestionCard
+                key={`${currentItem.activityNodeId}:${retryNonce}`}
+                question={currentItem.question}
+                questTitle={currentItem.questTitle}
+                index={currentIndex}
+                total={currentItems.length}
+                feedback={feedback}
+                submitting={submitting}
+                nextLabel={nextLabel}
+                theme={effectiveTheme}
+                eliminatedOptionIds={eliminatedOptionIds}
+                onSubmit={handleSubmit}
+                onNext={handleNext}
+                onRetry={handleRetry}
+              />
+            </BattleScene>
+          ) : (
+            <QuestionCard
+              key={`${currentItem.activityNodeId}:${retryNonce}`}
+              question={currentItem.question}
+              questTitle={currentItem.questTitle}
+              index={currentIndex}
+              total={currentItems.length}
+              feedback={feedback}
+              submitting={submitting}
+              nextLabel={nextLabel}
+              theme={effectiveTheme}
+              onSubmit={handleSubmit}
+              onNext={handleNext}
+              onRetry={handleRetry}
+            />
+          )
         ) : null}
 
         {phase === "questDone" && questDone ? (
@@ -705,6 +994,15 @@ export function PlayerShell({
             }
             gameCompleted={completed || questList.length === 1}
             theme={effectiveTheme}
+            battle={
+              questDoneEnemy
+                ? {
+                    enemyName: questDoneEnemy.name,
+                    bestiaryKey: questDoneEnemy.bestiaryKey,
+                    imageUrl: questDoneEnemy.imageUrl,
+                  }
+                : null
+            }
             onContinue={handleQuestDoneContinue}
           />
         ) : null}

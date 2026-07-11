@@ -204,7 +204,17 @@ async function main(): Promise<void> {
       title: "Systems Check",
       description: "Four quick checks across the basics.",
       xpReward: 40,
-      encounterConfig: { questionCount: null, requiredCorrect: null, maxAttempts: 1 },
+      encounterConfig: {
+        questionCount: null,
+        requiredCorrect: null,
+        maxAttempts: 1,
+        enemy: {
+          name: null, // creature default: "Gloop the Slime"
+          bestiaryKey: "gloop",
+          image: null,
+          taunt: "Beep boop. Your systems will fail!",
+        },
+      },
     });
     const deepSpace = await createChapter(creator.id, game.id, "Deep Space");
     await updateChapter(creator.id, deepSpace.id, {
@@ -217,7 +227,18 @@ async function main(): Promise<void> {
       description: "Clear the lab with two correct analyses.",
       xpReward: 60,
       // Two tries per question: retries showcase (first attempt scores).
-      encounterConfig: { questionCount: null, requiredCorrect: 2, maxAttempts: 2 },
+      // Boss battle: requiredCorrect doubles as the boss's HP.
+      encounterConfig: {
+        questionCount: null,
+        requiredCorrect: 2,
+        maxAttempts: 2,
+        enemy: {
+          name: "Nebula Leviathan",
+          bestiaryKey: "void-serpent",
+          image: null,
+          taunt: "No specimen escapes my lab…",
+        },
+      },
     });
 
     const questions: {
@@ -284,6 +305,25 @@ async function main(): Promise<void> {
           tolerance: 1,
           toleranceType: "absolute",
           unitLabel: "°C",
+        },
+      },
+      {
+        // 4-option MCQ in the boss quest so the 50/50 power has a target.
+        stem: "Which planet has the strongest surface gravity?",
+        explanation: "Jupiter's gravity is about 2.4 times Earth's.",
+        hint: "It is also the largest planet.",
+        quest: "lab",
+        points: 10,
+        typePayload: {
+          kind: "MCQ_SINGLE",
+          options: [
+            { text: "Jupiter" },
+            { text: "Earth" },
+            { text: "Neptune" },
+            { text: "Mars" },
+          ],
+          correctIndex: 0,
+          shuffleOptions: true,
         },
       },
       {
@@ -387,6 +427,7 @@ async function main(): Promise<void> {
       mechanics: {
         showXp: true,
         focusModeEnabled: true,
+        battle: { enabled: true },
         levels: {
           enabled: true,
           thresholds: [

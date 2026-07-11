@@ -63,7 +63,7 @@ describe("multi-quest encounters", () => {
       title: "Warm-up",
       description: "",
       xpReward: 30,
-      encounterConfig: { questionCount: null, requiredCorrect: null, maxAttempts: 1 },
+      encounterConfig: { questionCount: null, requiredCorrect: null, maxAttempts: 1, enemy: null },
     });
     const chapter2 = await createChapter(creator.id, game.id, "Chapter 2");
     const bossQuest = await createQuest(creator.id, chapter2.id, "Boss");
@@ -72,7 +72,7 @@ describe("multi-quest encounters", () => {
       description: "",
       xpReward: 100,
       // 3-question pool, asks 2, clears at 1 correct.
-      encounterConfig: { questionCount: 2, requiredCorrect: 1, maxAttempts: 1 },
+      encounterConfig: { questionCount: 2, requiredCorrect: 1, maxAttempts: 1, enemy: null },
     });
 
     await addMcq(creator.id, game.id, defaultQuest.id, "Warm-up Q1", "Try A");
@@ -93,6 +93,7 @@ describe("multi-quest encounters", () => {
       questionCount: 2,
       requiredCorrect: 1,
       maxAttempts: 1,
+      enemy: null,
     });
 
     const learner = await createTestLearner();
@@ -188,7 +189,7 @@ describe("multi-quest encounters", () => {
       title: "Retry Quest",
       description: "",
       xpReward: 50,
-      encounterConfig: { questionCount: null, requiredCorrect: null, maxAttempts: 2 },
+      encounterConfig: { questionCount: null, requiredCorrect: null, maxAttempts: 2, enemy: null },
     });
     await addMcq(creator.id, game.id, quest.id, "Retryable Q");
     await publishGame(creator.id, game.id);
@@ -282,7 +283,7 @@ describe("multi-quest encounters", () => {
       title: "Quest 1",
       description: "",
       xpReward: 50,
-      encounterConfig: { questionCount: 1, requiredCorrect: null, maxAttempts: 1 },
+      encounterConfig: { questionCount: 1, requiredCorrect: null, maxAttempts: 1, enemy: null },
     });
     await addMcq(creator.id, game.id, quest.id, "Q1");
     await addMcq(creator.id, game.id, quest.id, "Q2");

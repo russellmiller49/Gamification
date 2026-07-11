@@ -1,0 +1,277 @@
+"use client";
+
+import { useEffect, useState } from "react";
+
+import type { BestiaryKey } from "@/modules/runtime/bestiary";
+import type { BattleProgress, PowerKind } from "@/modules/runtime/battle";
+import { POWER_COST, TOKEN_CAP, STREAK_PER_TOKEN } from "@/modules/runtime/battle";
+import type { RuntimeTheme } from "@/modules/games/themes";
+import {
+  BestiarySprite,
+  type SpriteState,
+} from "@/modules/runtime/components/bestiary";
+
+/**
+ * Battle presentation around the question card. Everything here is
+ * decorative narration over the encounter engine: HP mirrors quest
+ * satisfaction, "strikes" never cost the learner anything, and every visual
+ * fact is also stated as text (HP numbers, token count, the aria-live status
+ * line). Sprites and damage numbers are aria-hidden.
+ */
+
+export interface BattleEnemyView {
+  name: string;
+  bestiaryKey: BestiaryKey | null;
+  imageUrl: string | null;
+  imageAlt: string | null;
+  taunt: string | null;
+}
+
+export type BattleEvent = "hit" | "wear" | "strike" | null;
+
+export interface PowerAvailability {
+  eligible: boolean;
+  used: boolean;
+}
+
+interface BattleSceneProps {
+  enemy: BattleEnemyView;
+  hp: number;
+  maxHp: number;
+  battle: BattleProgress | null;
+  /** One-shot animation trigger; nonce re-fires equal events. */
+  event: BattleEvent;
+  eventNonce: number;
+  /** Show the intro taunt (before the quest's first submission). */
+  showTaunt: boolean;
+  fiftyFifty: PowerAvailability;
+  shield: PowerAvailability;
+  skip: PowerAvailability;
+  /** Disable power buttons (mid-submit, feedback showing, spending…). */
+  powersLocked: boolean;
+  spending: boolean;
+  theme: RuntimeTheme;
+  onUsePower: (kind: PowerKind) => void;
+  children: React.ReactNode;
+}
+
+const POWER_LABELS: Record<PowerKind, { label: string; help: string }> = {
+  FIFTY_FIFTY: {
+    label: "50/50",
+    help: "Eliminate wrong choices on this multiple-choice question",
+  },
+  SHIELD: {
+    label: "Shield",
+    help: "One extra try on this question — use it before answering",
+  },
+  SKIP: {
+    label: "Skip",
+    help: "Set this question aside and come back to it later",
+  },
+};
+
+function statusLine(
+  enemyName: string,
+  event: BattleEvent,
+  hp: number,
+  maxHp: number,
+): string {
+  if (event === "hit") {
+    return hp === 0
+      ? `Direct hit! ${enemyName} is defeated!`
+      : `Direct hit! ${enemyName} takes 1 damage — ${hp} of ${maxHp} HP left.`;
+  }
+  if (event === "wear") {
+    return hp === 0
+      ? `${enemyName} wears itself out and is defeated!`
+      : `${enemyName} wears itself out — ${hp} of ${maxHp} HP left.`;
+  }
+  if (event === "strike") {
+    return `${enemyName} strikes back — you're unharmed. The battle continues.`;
+  }
+  return `${enemyName} has ${hp} of ${maxHp} HP.`;
+}
+
+export function BattleScene({
+  enemy,
+  hp,
+  maxHp,
+  battle,
+  event,
+  eventNonce,
+  showTaunt,
+  fiftyFifty,
+  shield,
+  skip,
+  powersLocked,
+  spending,
+  theme,
+  onUsePower,
+  children,
+}: BattleSceneProps) {
+  const [confirming, setConfirming] = useState<PowerKind | null>(null);
+  useEffect(() => {
+    if (!confirming) {
+      return;
+    }
+    const timer = setTimeout(() => setConfirming(null), 4000);
+    return () => clearTimeout(timer);
+  }, [confirming]);
+
+  const defeated = hp === 0;
+  const spriteState: SpriteState = defeated
+    ? "defeated"
+    : event === "hit" || event === "wear"
+      ? "hit"
+      : "idle";
+  const accent = theme.accentStyle?.backgroundColor as string | undefined;
+  const hpPercent = maxHp > 0 ? Math.round((hp / maxHp) * 100) : 0;
+  const tokens = battle?.tokensAvailable ?? 0;
+  const streakToNext = battle
+    ? STREAK_PER_TOKEN - (battle.streak % STREAK_PER_TOKEN)
+    : STREAK_PER_TOKEN;
+
+  function powerButton(kind: PowerKind, availability: PowerAvailability) {
+    const meta = POWER_LABELS[kind];
+    const disabled =
+      powersLocked ||
+      spending ||
+      defeated ||
+      availability.used ||
+      !availability.eligible ||
+      tokens < POWER_COST;
+    const isConfirming = confirming === kind;
+    return (
+      <button
+        key={kind}
+        type="button"
+        disabled={disabled}
+        aria-label={
+          availability.used
+            ? `${meta.label} — already used on this question`
+            : isConfirming
+              ? `Confirm: use ${meta.label} for ${POWER_COST} token`
+              : `${meta.label} — costs ${POWER_COST} token. ${meta.help}`
+        }
+        title={meta.help}
+        onClick={() => {
+          if (isConfirming) {
+            setConfirming(null);
+            onUsePower(kind);
+          } else {
+            setConfirming(kind);
+          }
+        }}
+        className={`rounded-md border px-2.5 py-1 text-xs font-semibold transition-opacity disabled:opacity-35 ${
+          isConfirming ? `${theme.accentClass}` : "bg-black/5 dark:bg-white/10"
+        }`}
+        style={isConfirming ? theme.accentStyle : undefined}
+      >
+        {availability.used
+          ? `${meta.label} ✓`
+          : isConfirming
+            ? `Confirm −${POWER_COST}⚡`
+            : meta.label}
+      </button>
+    );
+  }
+
+  return (
+    <div className="w-full max-w-xl space-y-3">
+      <section
+        aria-label="Battle"
+        className="rounded-2xl border bg-black/5 p-4 dark:bg-white/5"
+      >
+        <div className="flex items-center gap-4">
+          <div className="relative h-28 w-28 shrink-0 sm:h-32 sm:w-32">
+            {enemy.imageUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element -- signed, short-lived storage URL
+              <img
+                src={enemy.imageUrl}
+                alt=""
+                aria-hidden="true"
+                className={`qf-enemy qf-enemy--${spriteState} h-full w-full rounded-xl object-contain`}
+                key={`img:${eventNonce}`}
+              />
+            ) : enemy.bestiaryKey ? (
+              <span key={`sprite:${eventNonce}`} className="block h-full w-full">
+                <BestiarySprite
+                  bestiaryKey={enemy.bestiaryKey}
+                  state={spriteState}
+                  accent={accent}
+                />
+              </span>
+            ) : null}
+            {event === "hit" || event === "wear" ? (
+              <span
+                key={`dmg:${eventNonce}`}
+                aria-hidden="true"
+                className="qf-damage-number pointer-events-none absolute -top-1 right-0 text-lg font-black text-rose-500"
+              >
+                {event === "hit" ? "-1" : "tired!"}
+              </span>
+            ) : null}
+          </div>
+
+          <div className="min-w-0 flex-1 space-y-2">
+            <div className="flex items-baseline justify-between gap-2">
+              <p className="truncate text-base font-bold">{enemy.name}</p>
+              <p className="whitespace-nowrap text-sm font-semibold tabular-nums">
+                HP {hp} / {maxHp}
+              </p>
+            </div>
+            <div
+              role="progressbar"
+              aria-label={`${enemy.name} health`}
+              aria-valuenow={hp}
+              aria-valuemin={0}
+              aria-valuemax={maxHp}
+              className="h-3 w-full overflow-hidden rounded-full bg-black/15 dark:bg-white/15"
+            >
+              <div
+                className="qf-hp-fill h-full rounded-full bg-rose-500"
+                style={{ width: `${hpPercent}%` }}
+              />
+            </div>
+            {showTaunt && enemy.taunt && !defeated ? (
+              <p className="rounded-lg border bg-background/70 px-2.5 py-1.5 text-xs italic">
+                “{enemy.taunt}”
+              </p>
+            ) : null}
+          </div>
+        </div>
+
+        <div className="mt-3 flex flex-wrap items-center gap-2 border-t pt-3">
+          <span
+            className="text-xs font-semibold"
+            aria-label={`${tokens} power tokens available`}
+          >
+            ⚡ {tokens}
+            <span className="ml-1 font-normal opacity-70">
+              {tokens >= TOKEN_CAP
+                ? "(max)"
+                : battle && battle.streak > 0
+                  ? `· streak ${battle.streak} (${streakToNext} to next token)`
+                  : `· ${STREAK_PER_TOKEN} first-try streak = 1 token`}
+            </span>
+          </span>
+          <span className="flex-1" />
+          {powerButton("FIFTY_FIFTY", fiftyFifty)}
+          {powerButton("SHIELD", shield)}
+          {powerButton("SKIP", skip)}
+        </div>
+
+        <p role="status" aria-live="polite" className="mt-2 text-xs opacity-80">
+          {statusLine(enemy.name, event, hp, maxHp)}
+        </p>
+      </section>
+
+      <div
+        key={`frame:${event === "strike" ? eventNonce : "steady"}`}
+        className={event === "strike" ? "qf-strike-frame" : undefined}
+      >
+        {children}
+      </div>
+    </div>
+  );
+}

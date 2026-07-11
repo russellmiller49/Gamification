@@ -54,6 +54,17 @@ export interface PlayerActivity {
   question: PlayerQuestion;
 }
 
+/** Battle-mode opponent — config only, contains no grading data. */
+export interface PlayerEnemy {
+  name: string | null;
+  bestiaryKey: string | null;
+  taunt: string | null;
+  imageAssetId: string | null;
+  imageAlt: string | null;
+  /** Resolved to a signed URL by the runtime service for custom art. */
+  imageUrl: string | null;
+}
+
 export interface PlayerQuest {
   id: string;
   title: string;
@@ -62,6 +73,8 @@ export interface PlayerQuest {
   xpReward: number;
   /** Correct answers that clear the quest early (null = answer everything). */
   requiredCorrect: number | null;
+  /** Set when the creator configured an enemy (battle mode). */
+  enemy: PlayerEnemy | null;
   activities: PlayerActivity[];
 }
 
@@ -203,6 +216,16 @@ export function toPlayerView(
         order: quest.order,
         xpReward: quest.xpReward,
         requiredCorrect: quest.encounter.requiredCorrect,
+        enemy: quest.encounter.enemy
+          ? {
+              name: quest.encounter.enemy.name,
+              bestiaryKey: quest.encounter.enemy.bestiaryKey,
+              taunt: quest.encounter.enemy.taunt,
+              imageAssetId: quest.encounter.enemy.image?.assetId ?? null,
+              imageAlt: quest.encounter.enemy.image?.altText ?? null,
+              imageUrl: null,
+            }
+          : null,
         activities: quest.activities.map((activity) => ({
           id: activity.id,
           type: activity.type,

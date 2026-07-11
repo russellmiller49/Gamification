@@ -84,6 +84,29 @@ describe("validateGameForPublish", () => {
     expect(codes(draft)).toContain("EMPTY_CHAPTER");
   });
 
+  it("flags an enemy image without alt text, specifically", () => {
+    const draft = validDraft();
+    draft.chapters[0]!.quests[0]!.encounterConfig = {
+      questionCount: null,
+      requiredCorrect: null,
+      maxAttempts: 1,
+      enemy: { name: null, bestiaryKey: null, taunt: null, image: { assetId: "asset-1", altText: "" } },
+    };
+    expect(codes(draft)).toContain("BATTLE_ENEMY_IMAGE_ALT");
+    expect(codes(draft)).not.toContain("INVALID_ENCOUNTER");
+  });
+
+  it("accepts a bestiary enemy with a taunt", () => {
+    const draft = validDraft();
+    draft.chapters[0]!.quests[0]!.encounterConfig = {
+      questionCount: null,
+      requiredCorrect: null,
+      maxAttempts: 1,
+      enemy: { name: "Gloop", bestiaryKey: "gloop", taunt: "Blub!", image: null },
+    };
+    expect(validateGameForPublish(draft)).toEqual([]);
+  });
+
   it("flags a quest with no activities", () => {
     const draft = validDraft();
     draft.chapters[0]!.quests[0]!.activities = [];

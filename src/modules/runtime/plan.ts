@@ -108,11 +108,15 @@ export function rollupAttempts(
  * correctly, or attempts exhausted), or earlier once `requiredCorrect`
  * correct answers are in. It can never dead-end: exhausting every question
  * completes it, whatever the score.
+ *
+ * `extraAttempts` (battle-mode SHIELD power) raises individual nodes'
+ * attempt budgets — an unresolved node stays open for the granted retries.
  */
 export function computeQuestStates(
   definition: GameDefinition,
   plan: ActivityPlan,
   responses: { activityNodeId: string; isCorrect: boolean }[],
+  extraAttempts?: ReadonlyMap<string, number>,
 ): QuestState[] {
   const byNode = rollupAttempts(responses);
   const states: QuestState[] = [];
@@ -128,10 +132,11 @@ export function computeQuestStates(
         const entry = byNode.get(nodeId);
         if (entry) {
           answered += 1;
+          const nodeMax = maxAttempts + (extraAttempts?.get(nodeId) ?? 0);
           if (entry.anyCorrect) {
             correct += 1;
           }
-          if (entry.anyCorrect || entry.attempts >= maxAttempts) {
+          if (entry.anyCorrect || entry.attempts >= nodeMax) {
             resolved += 1;
           }
         }
